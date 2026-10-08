@@ -1,0 +1,10 @@
+[
+  {
+    "Name": "GlobalStorageProdObjectEvents",
+    "FieldSelectors": [
+      { "Field": "eventCategory", "Equals": ["Data"] },
+      { "Field": "resources.type", "Equals": ["AWS::S3::Object"] },
+      { "Field": "resources.ARN", "StartsWith": ["arn:aws:s3:::__BUCKET__/"] }
+    ]
+  }
+]

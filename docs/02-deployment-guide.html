@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOH Global Storage - Deployment Guide</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:860px;margin:0 auto;padding:24px 16px;line-height:1.6;color:#16202e;background:#f6f7f9}
+  h1{font-size:28px} h2{margin-top:36px;border-bottom:2px solid #dbe2ec;padding-bottom:6px} h3{margin-top:22px}
+  pre{background:#101827;color:#e6edf7;padding:12px 14px;border-radius:8px;overflow-x:auto;font-size:13px}
+  code{background:#e8edf4;padding:1px 5px;border-radius:4px;font-size:90%} pre code{background:none;padding:0}
+  .box{border-left:4px solid #1f4fd8;background:#e9f0ff;padding:10px 14px;border-radius:6px;margin:14px 0}
+  .warn{border-color:#b45309;background:#fff4e0} .ok{border-color:#17803d;background:#e6f6ec}
+  table{border-collapse:collapse;width:100%} td,th{border:1px solid #cfd7e3;padding:6px 10px;text-align:left;font-size:14px;vertical-align:top}
+  th{background:#e8edf4}
+  @media (prefers-color-scheme: dark){body{background:#0f141b;color:#e8edf4} h2{border-color:#2a3442} .box{background:#16264a} .warn{background:#3a2a10} .ok{background:#12301f} td,th{border-color:#2a3442} th{background:#1d2633} code{background:#1d2633}}
+</style>
+</head>
+<body>
+<h1>VOH Global Storage - How to put it on a server</h1>
+<p>This guide is in simple steps. You will put the website and the API on one server, connect it to the S3 bucket we already made, and test it.</p>
+
+<div class="box"><b>The big picture.</b> The server runs two small programs (the website and the API) in Docker. Files do <b>not</b> go through the server. The browser sends files straight to S3, using links that the API signs. So a small server is enough.</div>
+
+<h2>0. What you need before you start</h2>
+<table>
+<tr><th>Item</th><th>Notes</th></tr>
+<tr><td>A Linux server (Ubuntu 22.04 or 24.04)</td><td>EC2 in Mumbai (ap-south-1). Size <code>t3.small</code> is enough for testing. Or use any existing server that has Docker.</td></tr>
+<tr><td>A website address with https</td><td>Example <code>storage.yourcompany.com</code>. Microsoft sign-in needs https (the only exception is <code>localhost</code>). Browser checks for big files also need https.</td></tr>
+<tr><td>A database</td><td>Best: RDS PostgreSQL 16 in Mumbai (private, not public). For a quick first test you can use the small database that comes with the compose file (see step 5).</td></tr>
+<tr><td>Microsoft app (Entra ID)</td><td>One "App registration" for sign-in only. Steps are in part 3.</td></tr>
+<tr><td>The AWS pieces we already made</td><td>Bucket <code>voh-global-storage-prod-654240962242</code>, the KMS key, and the role <code>voh-global-storage-api-prod</code> with its instance profile (made by <code>30-iam.sh</code>).</td></tr>
+</table>
+
+<h2>1. Give the server permission to use the bucket (no keys!)</h2>
+<ol>
+<li>In the AWS console open <b>EC2 &rarr; your server &rarr; Actions &rarr; Security &rarr; Modify IAM role</b>.</li>
+<li>Choose the instance profile <code>voh-global-storage-api-prod</code> and save.</li>
+</ol>
+<div class="box warn"><b>Do not</b> put any AWS access key on the server. The server gets its rights from this role. The role cannot delete files in the bucket; that is on purpose.</div>
+<p>If the server already uses another role, ask IT to add the policy of this role to it, or use a new server.</p>
+
+<h2>2. Install Docker on the server</h2>
+<pre><code>sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 git nginx certbot python3-certbot-nginx
+sudo usermod -aG docker $USER      # then log out and log in again</code></pre>
+
+<h2>3. Create the Microsoft sign-in app (Entra ID)</h2>
+<ol>
+<li>Azure portal &rarr; <b>Microsoft Entra ID &rarr; App registrations &rarr; New registration</b>.</li>
+<li>Name: <code>VOH Global Storage</code>. Account type: <b>Accounts in this organizational directory only</b> (single tenant).</li>
+<li>Redirect URI (type <b>Web</b>): <code>https://YOUR-ADDRESS/api/auth/callback/azure-ad</code></li>
+<li>After saving, copy the <b>Application (client) ID</b> and the <b>Directory (tenant) ID</b>.</li>
+<li><b>Certificates &amp; secrets &rarr; New client secret</b>. Copy the secret <b>value</b> now (it is shown only once).</li>
+<li>No special API permissions are needed. The default "User.Read" is enough.</li>
+</ol>
+<p>Put these three values only in the server's env file (step 4). Do not paste them in chat or in git.</p>
+
+<h2>4. Get the code and fill in the settings</h2>
+<pre><code>git clone YOUR-REPO-URL voh-global-storage
+cd voh-global-storage
+cp deploy/.env.production.example deploy/.env.production
+nano deploy/.env.production</code></pre>
+<p>Fill in:</p>
+<table>
+<tr><th>Setting</th><th>What to put</th></tr>
+<tr><td><code>NEXTAUTH_URL</code>, <code>CORS_ALLOWED_ORIGINS</code></td><td>Your website address with https, no slash at the end.</td></tr>
+<tr><td><code>NEXTAUTH_SECRET</code></td><td>Random text: <code>openssl rand -base64 32</code></td></tr>
+<tr><td><code>JWT_SECRET</code>, <code>VOH_INTERNAL_SECRETS</code></td><td>Two different random texts: <code>openssl rand -hex 32</code></td></tr>
+<tr><td><code>DATABASE_URL</code>, <code>DIRECT_URL</code></td><td>The connection text of your database (same value for both). Keep the quotes.</td></tr>
+<tr><td><code>AZURE_AD_TENANT_ID / CLIENT_ID / CLIENT_SECRET</code></td><td>From step 3.</td></tr>
+<tr><td><code>AWS_S3_BUCKET</code>, <code>AWS_KMS_KEY_ID</code></td><td>The bucket name and the KMS key id (from your <code>config.env</code> / setup output).</td></tr>
+</table>
+<div class="box warn">Do <b>not</b> set <code>GS_DEMO_SIGN_IN</code> on a server. The demo login does not work in a production build anyway.</div>
+
+<h2>5. Start it</h2>
+<pre><code># With RDS (recommended):
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+
+# Quick test with a small database on the same server (no RDS):
+#   set DATABASE_URL / DIRECT_URL host to "localdb", user "gs", the password you put in LOCALDB_PASSWORD
+LOCALDB_PASSWORD=choose-one docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production --profile localdb up -d --build</code></pre>
+
+<h3>Create the database tables (one time, and after each update)</h3>
+<pre><code>docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production run --rm --no-deps -u root api \
+  pnpm --filter @gs/database exec prisma migrate deploy</code></pre>
+
+<h3>Check that the API is alive</h3>
+<pre><code>curl http://127.0.0.1:4005/health
+# expected: {"ok":true,"db":true}</code></pre>
+
+<h2>6. Put https in front</h2>
+<pre><code>sudo cp deploy/nginx.example.conf /etc/nginx/sites-available/voh-gs
+sudo nano /etc/nginx/sites-available/voh-gs      # change server_name
+sudo ln -s /etc/nginx/sites-available/voh-gs /etc/nginx/sites-enabled/
+sudo nginx -t &amp;&amp; sudo systemctl reload nginx
+sudo certbot --nginx -d YOUR-ADDRESS</code></pre>
+<p>The DNS name must point to the server and ports 80 and 443 must be open in the security group. Do <b>not</b> open ports 3005 or 4005 to the internet.</p>
+
+<h2>7. Tell S3 which website may upload (CORS)</h2>
+<p>The browser sends file parts to S3 directly, so the bucket must allow your website address. Run this in AWS CloudShell (or where you run the setup scripts):</p>
+<pre><code>cd gs-aws-setup/scripts          # your setup folder
+CORS_ORIGIN=https://YOUR-ADDRESS APPLY=1 bash 20-buckets.sh</code></pre>
+<p>(Run it without <code>APPLY=1</code> first to see what it will do.)</p>
+
+<h2>8. Test it - checklist</h2>
+<ol>
+<li>Open your address. You should see the sign-in page. Click <b>Sign in with Microsoft</b>.</li>
+<li>After sign-in you land on Home. Your name is shown at the bottom left.</li>
+<li><b>Upload</b>: on the <i>Files</i> page click <i>New folder</i> and type any name. Open it, then click <i>Upload files</i> (or drag a file onto the page). It should reach <i>Done</i> and appear in the list.</li>
+<li>Upload a big file (about 200 MB). Cut your internet for a few seconds, or press <i>Pause</i> then <i>Continue</i>. It should continue, not start again.</li>
+<li>Click <i>Upload a folder</i> and choose a folder that has sub-folders. The same sub-folders appear here, with the same names. Try <i>Rename</i> and <i>Move</i> on a file and on a folder.</li>
+<li><b>Download</b>: you see the cost check first, then a link. The file should download.</li>
+<li><b>Archive a folder</b>: choose where it goes, then a small folder from your PC. All files should become <i>verified</i>. Download the CSV report. Confirm by typing the folder name.</li>
+<li>Sign in as a second person: they can see and download, but cannot delete your files.</li>
+</ol>
+<div class="box ok">Use small test files. Real files are kept for good. (Only on a laptop test, with <code>S3_KEY_PREFIX=clients/zz-test</code>, the bucket removes the files after a day.)</div>
+
+<h2>9. If something goes wrong</h2>
+<table>
+<tr><th>What you see</th><th>Most likely reason</th></tr>
+<tr><td>Login page says "Microsoft sign-in is not set up"</td><td><code>AZURE_AD_*</code> values are missing or the container was not restarted.</td></tr>
+<tr><td>Login says "does not belong to the company"</td><td><code>AZURE_AD_TENANT_ID</code> is wrong, or the person used a personal Microsoft account.</td></tr>
+<tr><td>Login says "storage service is not available"</td><td>Web cannot reach the API, or <code>VOH_INTERNAL_SECRETS</code> is missing. Check <code>docker compose logs api</code>.</td></tr>
+<tr><td>Upload fails at the first part with a network error</td><td>CORS is not set for your address (step 7), or the address has a typo / slash.</td></tr>
+<tr><td>"STORAGE_NOT_CONFIGURED" (503)</td><td><code>AWS_S3_BUCKET</code> is empty.</td></tr>
+<tr><td>"Access Denied" from S3</td><td>The server has no instance profile (step 1), or the KMS key id is wrong.</td></tr>
+<tr><td>Checks say "must be opened with https"</td><td>The page was opened with plain http. Use the https address.</td></tr>
+</table>
+<p>See the logs: <code>docker compose -f deploy/docker-compose.prod.yml logs -f api web</code></p>
+
+<h2>10. Update later</h2>
+<pre><code>git pull
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+# then run the migrate command from step 5 again</code></pre>
+
+<h2>What is not done yet (on purpose)</h2>
+<ul>
+<li>Previews of videos and images inside the website (removed to keep things simple; people download the file instead).</li>
+<li>Budget alert and CloudTrail data events (scripts are ready, waiting for the budget email and amount).</li>
+<li>The real-S3 smoke test <code>pnpm smoke:s3</code> (needs the limited test key on your PC).</li>
+</ul>
+</body>
+</html>

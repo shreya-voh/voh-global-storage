@@ -1,0 +1,358 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// VOH Global Storage — database schema
+//
+// Rules:
+//  - One role for everyone: there is NO role column. Only ownership is checked.
+//  - Folders are plain folders like on a PC: any name, any depth, any number of files.
+//  - S3 keeps the bytes (key = files/<file id>/<name>, so renaming or moving never touches S3).
+//    This database keeps the folder tree, names and who uploaded what. The S3 key is stored,
+//    never a download link.
+//  - There is no table for upload parts: S3 ListParts is the single truth.
+//  - No settings table: thresholds are configuration (environment).
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ═══ Enums ═══════════════════════════════════════════════════════════════════
+
+enum FileKind {
+  VIDEO
+  AUDIO
+  PHOTO
+  DESIGN
+  DOCUMENT
+  OTHER
+}
+
+enum StorageClass {
+  GLACIER_IR
+  STANDARD
+}
+
+enum ChecksumType {
+  COMPOSITE
+  FULL_OBJECT
+}
+
+enum FileStatus {
+  UPLOADING
+  VERIFYING
+  ACTIVE
+  FAILED
+  DELETED
+  PURGED
+}
+
+enum Sensitivity {
+  NORMAL
+  CONTAINS_PERSONAL_DATA
+}
+
+enum FileSource {
+  UPLOAD
+  ARCHIVE
+}
+
+enum UploadMode {
+  SINGLE
+  MULTIPART
+}
+
+enum UploadSessionStatus {
+  ACTIVE
+  COMPLETING
+  COMPLETED
+  ABORTED
+  EXPIRED
+  FAILED
+}
+
+enum ArchiveJobStatus {
+  PREPARING
+  IN_PROGRESS
+  VERIFIED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ArchiveItemStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  VERIFIED
+  FAILED
+  SKIPPED
+}
+
+enum DownloadStatus {
+  ESTIMATED
+  AWAITING_CONFIRM
+  URL_ISSUED
+  CANCELLED
+  EXPIRED
+  DENIED
+}
+
+enum ActivityResult {
+  SUCCESS
+  DENIED
+  FAILED
+}
+
+// ═══ People ══════════════════════════════════════════════════════════════════
+
+/// Anyone who has signed in with the company Microsoft account. Created
+/// automatically at first sign-in. There is NO role column (single role).
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// Always lowercased and trimmed before it reaches here.
+  email         String   @unique
+  displayName   String   @map("display_name")
+  /// The stable Microsoft user id (`oid`). Emails can change, this does not.
+  entraObjectId String   @unique @map("entra_object_id")
+  /// Set by the technical owner (script/database). A blocked user is refused on the next request.
+  isBlocked     Boolean  @default(false) @map("is_blocked")
+  firstLoginAt  DateTime @default(now()) @map("first_login_at") @db.Timestamptz(6)
+  lastLoginAt   DateTime @default(now()) @map("last_login_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  foldersCreated  Folder[]
+  filesUploaded   File[]            @relation("FileUploader")
+  filesDeleted    File[]            @relation("FileDeleter")
+  uploadSessions  UploadSession[]
+  archiveJobs     ArchiveJob[]      @relation("ArchiveStarter")
+  archiveConfirms ArchiveJob[]      @relation("ArchiveConfirmer")
+  downloads       DownloadRequest[]
+  activity        ActivityLog[]
+
+  @@index([isBlocked])
+  @@map("users")
+}
+
+// ═══ Folders and files ═══════════════════════════════════════════════════════
+
+/// A folder. parentId = null means the top level. Names are typed by people.
+/// Two folders in the same place cannot have the same name (ignoring upper/lower case):
+/// unique index in the migration SQL.
+model Folder {
+  id          String   @id @default(uuid()) @db.Uuid
+  parentId    String?  @map("parent_id") @db.Uuid
+  name        String
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parent      Folder?      @relation("FolderTree", fields: [parentId], references: [id])
+  children    Folder[]     @relation("FolderTree")
+  createdBy   User         @relation(fields: [createdById], references: [id])
+  files       File[]
+  archiveJobs ArchiveJob[]
+
+  @@index([parentId])
+  @@map("folders")
+}
+
+/// One row per stored S3 object.
+model File {
+  id                 String        @id @default(uuid()) @db.Uuid
+  /// null = top level
+  folderId           String?       @map("folder_id") @db.Uuid
+  /// The name exactly as the person typed it.
+  fileName           String        @map("file_name")
+  kind               FileKind
+  contentType        String        @map("content_type")
+  sizeBytes          BigInt        @map("size_bytes")
+  s3Bucket           String        @map("s3_bucket")
+  s3Key              String        @map("s3_key")
+  s3VersionId        String?       @map("s3_version_id")
+  storageClass       StorageClass  @map("storage_class")
+  /// Full-object or composite checksum reported by S3 at completion.
+  checksumSha256     String?       @map("checksum_sha256")
+  checksumType       ChecksumType? @map("checksum_type")
+  etag               String?
+  status             FileStatus    @default(UPLOADING)
+  tags               String[]      @default([])
+  description        String?
+  sensitivity        Sensitivity   @default(NORMAL)
+  uploadedById       String        @map("uploaded_by") @db.Uuid
+  uploadedAt         DateTime?     @map("uploaded_at") @db.Timestamptz(6)
+  verifiedAt         DateTime?     @map("verified_at") @db.Timestamptz(6)
+  deletedAt          DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  deletedById        String?       @map("deleted_by") @db.Uuid
+  source             FileSource    @default(UPLOAD)
+  /// Last-modified date of the local file when it was selected (archive checks).
+  localLastModified  DateTime?     @map("local_last_modified") @db.Timestamptz(6)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  folder         Folder?           @relation(fields: [folderId], references: [id])
+  uploadedBy     User              @relation("FileUploader", fields: [uploadedById], references: [id])
+  deletedBy      User?             @relation("FileDeleter", fields: [deletedById], references: [id])
+  uploadSessions UploadSession[]
+  downloads      DownloadRequest[]
+  archiveItems   ArchiveJobItem[]
+
+  @@unique([s3Bucket, s3Key])
+  @@index([folderId])
+  @@index([status])
+  @@index([uploadedById])
+  @@index([kind])
+  @@index([uploadedAt(sort: Desc)])
+  // More indexes (GIN on tags, trigram on file_name, and the partial unique index on
+  // folder + lower(file_name) for live files) are in the migration SQL,
+  // because Prisma cannot express them.
+  @@map("files")
+}
+
+/// One row per multipart (or single) upload attempt.
+/// There is NO parts table: S3 ListParts is the single truth for finished parts.
+model UploadSession {
+  id                    String              @id @default(uuid()) @db.Uuid
+  fileId                String              @map("file_id") @db.Uuid
+  userId                String              @map("user_id") @db.Uuid
+  s3UploadId            String?             @map("s3_upload_id")
+  mode                  UploadMode
+  partSizeBytes         Int?                @map("part_size_bytes")
+  totalParts            Int?                @map("total_parts")
+  status                UploadSessionStatus @default(ACTIVE)
+  /// folder + name + size + lastModified: used to find a session to resume.
+  clientFileFingerprint String              @map("client_file_fingerprint")
+  archiveJobItemId      String?             @map("archive_job_item_id") @db.Uuid
+  startedAt             DateTime            @default(now()) @map("started_at") @db.Timestamptz(6)
+  lastActivityAt        DateTime            @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  completedAt           DateTime?           @map("completed_at") @db.Timestamptz(6)
+  failureReason         String?             @map("failure_reason")
+
+  file           File            @relation(fields: [fileId], references: [id])
+  user           User            @relation(fields: [userId], references: [id])
+  archiveJobItem ArchiveJobItem? @relation(fields: [archiveJobItemId], references: [id])
+
+  @@index([fileId])
+  @@index([userId, status])
+  @@index([clientFileFingerprint])
+  @@index([status, lastActivityAt])
+  @@map("upload_sessions")
+}
+
+// ═══ Archive (upload a whole local folder, keep its structure) ═══════════════
+
+/// Uploading one local folder (with everything inside it) into a folder here.
+model ArchiveJob {
+  id                   String           @id @default(uuid()) @db.Uuid
+  /// The folder created (or reused) for this archive. Its name = the local folder name.
+  folderId             String           @map("folder_id") @db.Uuid
+  status               ArchiveJobStatus @default(PREPARING)
+  /// Name of the local folder the user selected (also used for the typed confirmation).
+  localFolderName      String           @map("local_folder_name")
+  totalItems           Int              @default(0) @map("total_items")
+  totalBytes           BigInt           @default(0) @map("total_bytes")
+  verifiedItems        Int              @default(0) @map("verified_items")
+  failedItems          Int              @default(0) @map("failed_items")
+  startedById          String           @map("started_by") @db.Uuid
+  reportGeneratedAt    DateTime?        @map("report_generated_at") @db.Timestamptz(6)
+  cleanupConfirmedById String?          @map("cleanup_confirmed_by") @db.Uuid
+  cleanupConfirmedAt   DateTime?        @map("cleanup_confirmed_at") @db.Timestamptz(6)
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  folder           Folder           @relation(fields: [folderId], references: [id])
+  startedBy        User             @relation("ArchiveStarter", fields: [startedById], references: [id])
+  cleanupConfirmer User?            @relation("ArchiveConfirmer", fields: [cleanupConfirmedById], references: [id])
+  items            ArchiveJobItem[]
+
+  @@index([folderId])
+  @@index([status])
+  // Only one open job per folder: partial unique index in the migration SQL.
+  @@map("archive_jobs")
+}
+
+model ArchiveJobItem {
+  id                String            @id @default(uuid()) @db.Uuid
+  jobId             String            @map("job_id") @db.Uuid
+  /// Path inside the selected folder, with "/" separators.
+  relativePath      String            @map("relative_path")
+  /// Size of the local file when it was selected.
+  sizeBytes         BigInt            @map("size_bytes")
+  localLastModified DateTime          @map("local_last_modified") @db.Timestamptz(6)
+  fileId            String?           @map("file_id") @db.Uuid
+  status            ArchiveItemStatus @default(PENDING)
+  attempts          Int               @default(0)
+  failureReason     String?           @map("failure_reason")
+  checksumSha256    String?           @map("checksum_sha256")
+  verifiedAt        DateTime?         @map("verified_at") @db.Timestamptz(6)
+
+  job            ArchiveJob      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  file           File?           @relation(fields: [fileId], references: [id])
+  uploadSessions UploadSession[]
+
+  @@unique([jobId, relativePath])
+  @@index([jobId, status])
+  @@map("archive_job_items")
+}
+
+// ═══ Downloads and audit ═════════════════════════════════════════════════════
+
+model DownloadRequest {
+  id                   String         @id @default(uuid()) @db.Uuid
+  fileId               String         @map("file_id") @db.Uuid
+  userId               String         @map("user_id") @db.Uuid
+  sizeBytes            BigInt         @map("size_bytes")
+  estimateRetrievalUsd Decimal        @map("estimate_retrieval_usd") @db.Decimal(12, 4)
+  estimateTransferUsd  Decimal        @map("estimate_transfer_usd") @db.Decimal(12, 4)
+  estimateTotalUsd     Decimal        @map("estimate_total_usd") @db.Decimal(12, 4)
+  status               DownloadStatus @default(ESTIMATED)
+  strongWarningShown   Boolean        @default(false) @map("strong_warning_shown")
+  confirmedAt          DateTime?      @map("confirmed_at") @db.Timestamptz(6)
+  urlIssuedAt          DateTime?      @map("url_issued_at") @db.Timestamptz(6)
+  urlExpiresAt         DateTime?      @map("url_expires_at") @db.Timestamptz(6)
+  purpose              String?
+  ipAddress            String?        @map("ip_address")
+  userAgent            String?        @map("user_agent")
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  file File @relation(fields: [fileId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([fileId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("download_requests")
+}
+
+/// Append-only audit trail. The application database user should have INSERT and SELECT only.
+model ActivityLog {
+  id         BigInt         @id @default(autoincrement())
+  occurredAt DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  /// null for system jobs and failed logins.
+  userId     String?        @map("user_id") @db.Uuid
+  /// Copy of the email so the log still makes sense later.
+  actorEmail String?        @map("actor_email")
+  action     String
+  entityType String?        @map("entity_type")
+  entityId   String?        @map("entity_id")
+  result     ActivityResult @default(SUCCESS)
+  ipAddress  String?        @map("ip_address")
+  userAgent  String?        @map("user_agent")
+  requestId  String?        @map("request_id")
+  /// Never store tokens, passwords or presigned URLs here.
+  details    Json?
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([occurredAt(sort: Desc)])
+  @@index([userId, occurredAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@map("activity_logs")
+}

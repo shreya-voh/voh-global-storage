@@ -1,0 +1,350 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S3 Glacier Instant Retrieval Guide</title><style>:root{--bg:#fff;--fg:#1f2937;--mut:#6b7280;--acc:#0b5fa5;--bd:#d9dee5;--code:#f3f5f8;--th:#eef3f9}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#e5e7eb;--mut:#9ca3af;--acc:#6db3f2;--bd:#2f3640;--code:#1d232a;--th:#1f2832}}
+body{background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,Segoe UI,Arial,sans-serif;margin:0}
+main{max-width:920px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:2rem;margin:.2em 0}h2{margin-top:2.2em;padding-top:.6em;border-top:2px solid var(--bd);color:var(--acc)}h3{margin-top:1.5em}
+.sub{color:var(--mut)}
+table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.94rem;display:block;overflow-x:auto}
+th,td{border:1px solid var(--bd);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--th)}
+pre{background:var(--code);border:1px solid var(--bd);padding:14px;overflow-x:auto;border-radius:8px;font-size:.85rem;line-height:1.4}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.9em}pre code{padding:0;background:none}
+.box{border-left:4px solid var(--acc);background:var(--code);padding:10px 16px;margin:1em 0;border-radius:4px}
+@media print{h2{break-after:avoid}table,pre{break-inside:avoid}}</style></head><body><main>
+
+<h1>S3 Glacier Instant Retrieval — Concept Guide</h1>
+<p class="sub">Global storage for the Design &amp; Media team. Short version.<br>
+Goal: understand the solution before the technical design. No AWS commands or code here.<br>
+Prices are approximate (US East region, US dollars). Check the AWS Pricing Calculator before sharing numbers.</p>
+
+<div class="box"><b>Main idea of this plan:</b> SharePoint is the <b>active (hot) area</b>, because reading from it costs nothing. S3 Glacier Instant Retrieval is the <b>archive (cold) area</b>. Files go to SharePoint first while the team works. When a project is finished, the files are moved <b>once</b> to Glacier Instant Retrieval. We do <b>not</b> use S3 Standard as a first-month storage, so we do not need a "Standard → Glacier" lifecycle rule.</div>
+
+<h2>1. What is S3 Glacier Instant Retrieval?</h2>
+<p>It is a very cheap storage type inside Amazon S3 for files you keep for a long time and open rarely. When you do need a file, you get it <b>right away</b> (milliseconds). There is no waiting and no "restore" step.</p>
+<p><b>The rule in S3:</b> cheaper to keep = more expensive to read.</p>
+<table>
+<tr><th>Glacier type</th><th>Wait time</th><th>Good for</th></tr>
+<tr><td><b>Instant Retrieval</b></td><td>None</td><td>Old files you may need quickly</td></tr>
+<tr><td>Flexible Retrieval</td><td>Minutes to hours</td><td>Backups</td></tr>
+<tr><td>Deep Archive</td><td>12–48 hours</td><td>Files you almost never open</td></tr>
+</table>
+<p><b>Key facts:</b></p>
+<ul>
+<li>Data is kept in at least 3 data centers. Durability is 99.999999999% ("11 nines"). AWS almost never loses a file.</li>
+<li><b>Minimum 90 days</b> of storage. If you delete earlier, you still pay for 90 days.</li>
+<li>Files under 128 KB are billed as 128 KB (not a problem for videos).</li>
+<li>One file can be up to 5 TB. A 150 GB video is fine.</li>
+</ul>
+
+<h2>2. Why it suits our use case</h2>
+<ul>
+<li><b>About 10 TB and growing:</b> storage is about 80–85% cheaper than S3 Standard.</li>
+<li><b>Old files are opened rarely, but sometimes quickly:</b> for example, a client asks in November for footage from a March event. With Glacier IR, the editor gets it in seconds. With Deep Archive, they would wait up to 2 days.</li>
+<li><b>Central storage, global team:</b> one place instead of many drives and folders.</li>
+<li><b>Healthcare:</b> S3 has strong encryption, access control and logs.</li>
+</ul>
+<p><b>Limit:</b> Glacier IR is not for files people open every day. That is exactly why SharePoint handles the active period.</p>
+
+<h2>3. Difference from S3 Standard and Standard-IA</h2>
+<table>
+<tr><th></th><th>S3 Standard</th><th>Standard-IA</th><th>Glacier Instant Retrieval</th></tr>
+<tr><td>Made for</td><td>Used often</td><td>Used about monthly</td><td>Used a few times a year or less</td></tr>
+<tr><td>Storage per GB / month</td><td>$0.023</td><td>$0.0125</td><td><b>$0.004</b></td></tr>
+<tr><td>Read fee per GB</td><td>None</td><td>$0.01</td><td><b>$0.03</b></td></tr>
+<tr><td>Minimum storage time</td><td>None</td><td>30 days</td><td><b>90 days</b></td></tr>
+<tr><td>Speed to first byte</td><td colspan="3">Milliseconds for all three</td></tr>
+</table>
+<p>Simple picture: Standard is a shop in the city center (high rent, free to enter). Glacier IR is a warehouse (very low rent, but a fee each time you take something out).</p>
+<p><b>10 TB for one month:</b> Standard about $235, Standard-IA about $128, Glacier IR about <b>$41</b>.</p>
+
+<h2>4. How pricing works</h2>
+<table>
+<tr><th>Cost part</th><th>Amount (approx.)</th><th>Note</th></tr>
+<tr><td>Storage</td><td>$0.004 per GB / month</td><td>10 TB ≈ $41 / month</td></tr>
+<tr><td>Retrieval (read) fee</td><td>$0.03 per GB</td><td>Every read is charged</td></tr>
+<tr><td>Data transfer out to internet</td><td>$0.09 per GB</td><td>Uploading into AWS is free</td></tr>
+<tr><td>Requests</td><td>$0.02 per 1,000 uploads; $0.01 per 1,000 downloads</td><td>Small for big files</td></tr>
+<tr><td>Early delete</td><td>Pay for remaining days of 90</td><td>Avoid moving or renaming files</td></tr>
+</table>
+<p><b>Example: downloading one 100 GB old video</b> = $3 retrieval + $9 transfer ≈ <b>$12</b>. Ten people downloading it = about $120.</p>
+<p><b>Cost tips:</b> keep small preview copies for browsing, set a budget alert, and do not use Glacier IR as a working drive.</p>
+
+<h2>5. What happens when a user uploads a large video</h2>
+<p>Example: a 120 GB podcast video.</p>
+<ol>
+<li>The user signs in. The system checks what they may do.</li>
+<li>The file is cut into parts (for example 100 MB each, about 1,200 parts). This is called a <b>multipart upload</b>.</li>
+<li>Many parts upload at the same time, so the full internet speed is used.</li>
+<li>Each part is checked. If one part fails, only that part is sent again.</li>
+<li>S3 joins the parts into one file and encrypts it.</li>
+<li>We can save it <b>directly</b> into Glacier IR. No other storage class is needed first.</li>
+<li>We save the file details (client, event, who, when) in a database.</li>
+</ol>
+<p><b>Why:</b> one single 120 GB request would almost surely fail. Parts give speed and safe retry. Limits: each part 5 MB–5 GB, up to 10,000 parts.</p>
+<p><b>Cleanup:</b> unfinished uploads leave hidden parts that you still pay for. A simple lifecycle rule deletes them after 7 days.</p>
+
+<h2>6. What happens when a user downloads an old video</h2>
+<ol>
+<li>The user finds the file in the dashboard.</li>
+<li>The system checks permission and logs the request.</li>
+<li>It makes a temporary download link (for example valid 1 hour).</li>
+<li>The download starts <b>immediately</b>. No waiting.</li>
+<li>The fees apply (about $12 per 100 GB). The file stays in Glacier IR.</li>
+</ol>
+<p>If the user only wants to look at the video, they watch a small <b>preview</b> instead. They download the original only if needed.</p>
+
+<h2>7. Do we need a backend, database, dashboard?</h2>
+<p><b>Decision: yes. We will build one full and final dashboard, with a backend and a database.</b> Users will not work in S3 directly.</p>
+<table>
+<tr><th>Option</th><th>Good</th><th>Not good</th></tr>
+<tr><td>Users use S3 directly with a desktop tool (Cyberduck etc.) — <i>not chosen</i></td><td>No development</td><td>No search, easy mistakes, hard user management</td></tr>
+<tr><td>AWS Storage Browser for S3 (ready component) — <i>not chosen</i></td><td>Less work</td><td>Less flexible search and rules</td></tr>
+<tr><td><b>Our own dashboard + backend + database — chosen</b></td><td>Search, permissions, audit trail, cost warnings, "Archive" button</td><td>Needs development and care</td></tr>
+</table>
+<p><b>Why a database?</b> S3 has no real search. It only knows file names. The database answers "show all 2026 final videos for Client X."</p>
+<p><b>Why a backend?</b> We never put AWS keys on user computers. The backend checks the user and gives a short-lived link. The big file goes <b>directly</b> between the user and S3, not through our server.</p>
+<p><b>What the dashboard should do:</b> login, browse by client/event/year, search, upload (large files), archive a finished project, preview, download with cost warning, and an activity log for admins.</p>
+
+<h2>8. Secure upload and download</h2>
+<ul>
+<li>Nobody gets permanent AWS keys.</li>
+<li>The bucket is private. "Block Public Access" is on.</li>
+<li>Users sign in to the dashboard with their own login (company login or email and password). We do not use MFA (second-step code). Because of this, use strong password rules, lock the account after many wrong tries, and keep the link time short.</li>
+<li>Upload and download use short-lived links after the permission check.</li>
+<li>HTTPS only. Files are encrypted when stored.</li>
+<li>Activity is logged (CloudTrail).</li>
+</ul>
+
+<h2>9. How to organize files</h2>
+<p>S3 has no real folders. A "folder" is just part of the file name. Renaming a big file later means copy + delete, which costs money and can trigger the 90-day rule. So <b>choose the structure once, at the start.</b></p>
+<pre>clients/
+  {client}/
+    {year}/
+      {event}/
+        raw/       (video, audio, photos)
+        project-files/
+        final/     (video, audio, photos)
+        graphics/
+        proxies/   (small previews)
+internal/
+  podcast/{show}/{year}/{episode}/
+  brand-assets/</pre>
+<p>Example: <code>clients/acme-pharma/2026/annual-summit/final/video/opening-highlight_v3.mp4</code></p>
+<p><b>Naming rules:</b> lowercase, no spaces, use hyphens, dates like <code>2026-03-14</code>, add versions like <code>_v2</code>. Never put patient names in file names.</p>
+<p><b>Use the same structure in SharePoint and in S3</b> so a project moves over without renaming.</p>
+<p><b>Tags / database fields:</b> client, event, year, raw or final, status, sensitivity (contains patient or person data?), consent status.</p>
+
+<h2>10. Moving files to cheaper storage (SharePoint → Glacier IR)</h2>
+<p>Because SharePoint holds the active files, the "Standard first, then Glacier" lifecycle is <b>not needed</b>. The plan is:</p>
+<ol>
+<li>Team works in SharePoint while the project is active (reads are free).</li>
+<li>When the project is delivered, a person (or a simple tool) <b>archives</b> it: upload to S3 <b>directly as Glacier IR</b>.</li>
+<li>Check that the upload is complete and correct.</li>
+<li>Then remove the files from SharePoint to free space. Keep small previews if useful.</li>
+</ol>
+<p><b>Why this is good:</b> no Standard storage cost, no retrieval fee during active work, and a clear "done = archive" step.</p>
+<p><b>Lifecycle rules we still use in S3 (small and simple):</b></p>
+<ul>
+<li>Delete unfinished uploads after 7 days.</li>
+<li>If versioning is on, delete old versions after 30–90 days.</li>
+<li>Optional: move raw files older than 2–3 years to Flexible Retrieval or Deep Archive (cheaper, but with a wait).</li>
+</ul>
+<p><b>Points to remember:</b></p>
+<ul>
+<li>Archive only when the project is really finished. If files must come back for active work, re-activate them by downloading to SharePoint (this costs about $12 per 100 GB).</li>
+<li>SharePoint has a storage limit (quota). Ask IT how much is free and what happens when it is full. This decides how long projects can stay there.</li>
+<li>SharePoint allows files up to 250 GB, so 150 GB videos fit. But upload through the browser is risky for such sizes. Use the OneDrive sync app.</li>
+<li>Moving from SharePoint to S3 is a manual step at first. It can be automated later (for example with Power Automate or a small script).</li>
+</ul>
+
+<h2>11. AWS services: required and optional</h2>
+<table>
+<tr><th>Required</th><th>Why</th></tr>
+<tr><td>Amazon S3</td><td>Stores the files (Glacier IR class)</td></tr>
+<tr><td>IAM</td><td>Who can do what</td></tr>
+<tr><td>Encryption (S3 default or KMS)</td><td>Protects data</td></tr>
+<tr><td>CloudTrail</td><td>Audit: who did what</td></tr>
+<tr><td>AWS Budgets</td><td>Cost alerts</td></tr>
+</table>
+<table>
+<tr><th>Needed for our dashboard</th><th>Why</th></tr>
+<tr><td>Sign-in (company SSO, Cognito or IAM Identity Center)</td><td>Each person has their own login</td></tr>
+<tr><td>Lambda + API Gateway</td><td>Backend that creates safe links</td></tr>
+<tr><td>DynamoDB or RDS</td><td>File details and search</td></tr>
+<tr><td>S3 + CloudFront</td><td>Hosts the dashboard website</td></tr>
+</table>
+<table>
+<tr><th>Optional</th><th>When</th></tr>
+<tr><td>Transfer Acceleration</td><td>Team is far from the AWS region (about $0.04/GB extra)</td></tr>
+<tr><td>Replication / AWS Backup</td><td>Second copy in another region or account</td></tr>
+<tr><td>Object Lock</td><td>Files must never be changed or deleted</td></tr>
+<tr><td>MediaConvert</td><td>Auto-create previews</td></tr>
+<tr><td>DataSync / Snowball</td><td>Move the first 10 TB faster</td></tr>
+</table>
+
+<h2>12. Security, access control and backup</h2>
+<ul>
+<li><b>Least access:</b> give each person only what they need. Use roles (Admin, Editor, Viewer, Freelancer). Separate by client where needed.</li>
+<li><b>Remove access quickly</b> when someone leaves. Company SSO makes this easy.</li>
+<li><b>Versioning</b> lets us recover files that were deleted or overwritten by mistake.</li>
+<li><b>Limit who can delete.</b> Only a few admins.</li>
+<li><b>Durability is not backup.</b> S3 does not lose files by itself, but it cannot protect against human mistakes, hackers, or a wrong rule. Options from simple to strong: (1) versioning + restricted delete, (2) copy to a second region or account, (3) AWS Backup. Also keep original camera cards until the archive is checked.</li>
+<li><b>Healthcare:</b> ask legal/compliance whether media shows patients or health data. If yes, rules like HIPAA or GDPR may apply. For HIPAA, a signed BAA with AWS is needed. Store consent forms and link them to the media. Never put personal data in file names or tags. (This is general guidance, not legal advice.)</li>
+<li><b>Cost safety:</b> set budget alerts and limit who can download very large originals.</li>
+</ul>
+
+<h2>13. Challenges with 50–150 GB videos</h2>
+<table>
+<tr><th>Challenge</th><th>What to do</th></tr>
+<tr><td>Upload takes hours (150 GB at 100 Mbps ≈ 3.3 hours)</td><td>Multipart upload, resume, wired internet, upload at night</td></tr>
+<tr><td>Network drops</td><td>Retry only the failed parts</td></tr>
+<tr><td>Browser may crash or sleep</td><td>Use a desktop tool for the biggest files</td></tr>
+<tr><td>Upload links may expire</td><td>Create a link per part and refresh when needed</td></tr>
+<tr><td>Unfinished uploads cost money</td><td>Cleanup rule after 7 days</td></tr>
+<tr><td>Downloads are slow and cost about $12 per 100 GB</td><td>Use previews, cost warnings, limit who can download</td></tr>
+<tr><td>Check the file is not damaged</td><td>Use checksums and compare after upload</td></tr>
+<tr><td>First move of 10 TB (≈ 2 days at 500 Mbps, 9+ days at 100 Mbps)</td><td>Move in batches; use DataSync or Snowball if too slow</td></tr>
+<tr><td>Editing needs fast local disk</td><td>Editors work from SharePoint or local copy, not directly from S3</td></tr>
+<tr><td>Renaming is costly</td><td>Fix naming and folders at the start</td></tr>
+</table>
+
+<h2>14. Recommended architecture and full flow</h2>
+<pre>Team (editors, designers, producers)
+        │
+        ▼
+ ACTIVE WORK ──► SharePoint  (reads are free)
+        │
+        │  Project finished → "Archive" step
+        ▼
+ Sign-in (user login) ──► Dashboard ──► Backend ──► Database
+                                      │  (short-lived links)
+                                      ▼
+        Direct multipart upload ──► S3 bucket (private, encrypted, versioned)
+                                      stored as GLACIER INSTANT RETRIEVAL
+                                      │
+        Later: search ──► short link ──► Direct download (fast, about $12 per 100 GB)
+
+ Extras: previews, backup copy in 2nd region/account, CloudTrail logs, budget alerts</pre>
+<p><b>Flow in plain words:</b></p>
+<ol>
+<li><b>Work:</b> the team uploads and edits in SharePoint during the active period.</li>
+<li><b>Archive:</b> when the project is done, files are uploaded to S3 with multipart upload, directly as Glacier IR. The app saves the details in the database.</li>
+<li><b>Check:</b> confirm the archive is complete, then free the SharePoint space.</li>
+<li><b>Later search:</b> a user searches by client, event or year in the database.</li>
+<li><b>Preview:</b> they watch a small preview first.</li>
+<li><b>Retrieval:</b> if needed, they ask for the original. The backend checks permission and makes a temporary link.</li>
+<li><b>Download:</b> the file starts at once. Retrieval and transfer fees apply (about $12 per 100 GB).</li>
+</ol>
+<p><b>Phases for a small project:</b></p>
+<ul>
+<li><b>Phase 1:</b> private bucket, folder rules, cleanup rules, security and logging.</li>
+<li><b>Phase 2:</b> backend, database and login.</li>
+<li><b>Phase 3:</b> dashboard (browse, search, upload, archive, preview, download, admin log).</li>
+<li><b>Phase 4:</b> testing with large files, backup copy, training and go-live.</li>
+</ul>
+
+<h2>15. Final sections</h2>
+
+<h3>A. What I need to understand before starting</h3>
+<ul>
+<li>Glacier IR is cheap to store and costly to read. Read it rarely.</li>
+<li>"Instant" does not mean "free." Each read is charged.</li>
+<li>S3 has no real folders. Choose the structure once.</li>
+<li>Large files need multipart upload. The user's internet is the usual limit.</li>
+<li>Never share AWS keys. Use sign-in and short-lived links.</li>
+<li>Durability is not backup.</li>
+<li>The 90-day minimum applies. Archive only finished projects.</li>
+<li>SharePoint is the working area. S3 is the archive. The "move to archive" step is the heart of this plan.</li>
+</ul>
+
+<h3>B. Technical decisions to make</h3>
+<ol>
+<li>AWS region (near users? any legal need?).</li>
+<li>One bucket or more. One AWS account or separate accounts (production and backup).</li>
+<li>Sign-in method (company SSO or email and password; no MFA) and roles (client-level access? freelancers?). Password and lock-out rules.</li>
+<li>Folder and naming standard (same in SharePoint and S3).</li>
+<li>When a project counts as "finished" and who starts the archive step.</li>
+<li>How to move SharePoint → S3: manual, desktop tool, or automated.</li>
+<li>Whether to delete from SharePoint after archive, and whether to keep previews there.</li>
+<li>Database (DynamoDB or RDS) and which fields to save. Dashboard technology and hosting.</li>
+<li>Upload method for huge files inside the dashboard (browser upload or a helper desktop tool). Transfer Acceleration yes or no.</li>
+<li>Backup level: versioning only, or a second copy in another region/account.</li>
+<li>Encryption type (S3 default or KMS).</li>
+<li>Who may download originals and how costs are controlled.</li>
+<li>Retention and deletion rules.</li>
+<li>How to move the existing 10 TB (internet, DataSync or Snowball).</li>
+<li>Who maintains the system after launch.</li>
+</ol>
+
+<h3>C. Information to collect from the Design/Media team</h3>
+<p><b>Data</b></p>
+<ol>
+<li>Current total size, and size per client or year. How fast it grows.</li>
+<li>File types and typical and biggest file sizes. Roughly how many files (especially tiny ones).</li>
+<li>Do they make previews today? Who and how?</li>
+</ol>
+<p><b>Way of working</b></p>
+<ol start="4">
+<li>How many days or weeks is a project "active" in SharePoint?</li>
+<li>How often are old files needed later, and which type (raw, final, graphics)?</li>
+<li>How many users now and later? In which countries? Typical upload speed? Do they upload from event locations?</li>
+<li>Which editing tools do they use (Adobe, DaVinci, Final Cut)? Local disks or NAS?</li>
+<li>Do clients or freelancers need access? How are files shared today?</li>
+<li>What are their biggest problems today?</li>
+</ol>
+<p><b>SharePoint (ask IT)</b></p>
+<ol start="10">
+<li>How much SharePoint storage is free? What is the limit? What happens when full?</li>
+</ol>
+<p><b>Organization and search</b></p>
+<ol start="11">
+<li>How do they search for files now (client, event, date, speaker)? What naming do they use?</li>
+<li>What details must be saved with each file (rights, consent, approval)?</li>
+</ol>
+<p><b>Rules and risk</b></p>
+<ol start="13">
+<li>Does any media show patients or health information? Who signs consent?</li>
+<li>Are there client contracts about where data is stored or how long?</li>
+<li>Which files must never be lost? What backup level is needed?</li>
+<li>How long must files be kept?</li>
+</ol>
+<p><b>Cost and ownership</b></p>
+<ol start="17">
+<li>Monthly budget. Who pays download costs? Who is the admin?</li>
+</ol>
+
+<h3>D. Topics for my technical implementation document</h3>
+<ol>
+<li>Goals, scope and requirements</li>
+<li>Data profile (size, growth, file types, access pattern)</li>
+<li>Architecture and flows (SharePoint work, archive, search, download)</li>
+<li>AWS account and region design</li>
+<li>S3 design: buckets, folders, naming, tags, versioning, Glacier IR upload</li>
+<li>SharePoint → S3 archive process (steps, checks, delete rules)</li>
+<li>Lifecycle rules (cleanup, old versions, optional deep archive)</li>
+<li>Identity and access: sign-in, roles, permission table</li>
+<li>Security: encryption, bucket rules, logging</li>
+<li>Upload and download design: multipart settings, resume, links, previews</li>
+<li>Dashboard, backend and database design (screens, APIs, data model)</li>
+<li>Backup and disaster recovery</li>
+<li>Compliance (healthcare rules, consent, retention)</li>
+<li>Cost model (storage, retrieval, transfer, extras) and budget alerts</li>
+<li>Migration plan for the existing 10 TB</li>
+<li>Monitoring and support</li>
+<li>Testing plan (50–150 GB uploads, failures, permissions, restore test)</li>
+<li>Rollout, training and risks</li>
+</ol>
+
+<h2>Short glossary</h2>
+<ul>
+<li><b>Bucket:</b> a top-level container in S3.</li>
+<li><b>Object:</b> one file in S3.</li>
+<li><b>Storage class:</b> the price and speed type of storage.</li>
+<li><b>Lifecycle rule:</b> an automatic instruction, like "delete unfinished uploads after 7 days."</li>
+<li><b>Multipart upload:</b> uploading a big file in many parts.</li>
+<li><b>Pre-signed URL:</b> a temporary link for one upload or download.</li>
+<li><b>SSO:</b> one company login for many tools.</li>
+<li><b>Proxy:</b> a small, low-quality copy of a video for preview.</li>
+<li><b>Egress:</b> data leaving AWS to the internet (billed).</li>
+</ul>
+
+</main></body></html>

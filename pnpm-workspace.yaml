@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 11 blocks dependency build scripts unless named here. Keep this list
+# short and deliberate (same approach as VOH-Work-Assistant).
+allowBuilds:
+  esbuild: true
+  "@prisma/client": true
+  "@prisma/engines": true
+  prisma: true
+  # Not used yet; declined so pnpm does not stop and ask during install.
+  sharp: false
+  unrs-resolver: false

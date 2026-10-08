@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOH Global Storage - Deploy on medcorum (existing EC2)</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:860px;margin:0 auto;padding:24px 16px;line-height:1.6;color:#16202e;background:#f6f7f9}
+  h1{font-size:28px} h2{margin-top:36px;border-bottom:2px solid #dbe2ec;padding-bottom:6px} h3{margin-top:22px}
+  pre{background:#101827;color:#e6edf7;padding:12px 14px;border-radius:8px;overflow-x:auto;font-size:13px}
+  code{background:#e8edf4;padding:1px 5px;border-radius:4px;font-size:90%} pre code{background:none;padding:0}
+  .box{border-left:4px solid #1f4fd8;background:#e9f0ff;padding:10px 14px;border-radius:6px;margin:14px 0}
+  .warn{border-color:#b45309;background:#fff4e0} .ok{border-color:#17803d;background:#e6f6ec} .danger{border-color:#b91c1c;background:#fde8e8}
+  table{border-collapse:collapse;width:100%} td,th{border:1px solid #cfd7e3;padding:6px 10px;text-align:left;font-size:14px;vertical-align:top}
+  th{background:#e8edf4}
+  @media (prefers-color-scheme: dark){body{background:#0f141b;color:#e8edf4} h2{border-color:#2a3442} .box{background:#16264a} .warn{background:#3a2a10} .ok{background:#12301f} .danger{background:#3a1414} td,th{border-color:#2a3442} th{background:#1d2633} code{background:#1d2633}}
+</style>
+</head>
+<body>
+<h1>VOH Global Storage - Deploy on the existing "medcorum" server</h1>
+<p>This guide is for putting Global Storage on the EC2 server you already have, called <b>medcorum</b>. This server already runs other apps. The whole point of this guide is to add Global Storage <b>next to</b> those apps, without breaking anything that is already working there.</p>
+
+<div class="box warn"><b>Read this first.</b> Because other apps already run on medcorum, two things need extra care that a "fresh server" guide would skip:
+<ol style="margin:6px 0 0">
+<li>An EC2 server can only have <b>one</b> IAM role attached at a time. If medcorum already has a role for another app, we must <b>add</b> Global Storage's permission to that same role &mdash; not replace it.</li>
+<li>nginx and Docker already have things running. We add a new site and new containers <b>alongside</b> the existing ones, we don't touch their files.</li>
+</ol>
+</div>
+
+<h2>0. What you need before you start</h2>
+<table>
+<tr><th>Item</th><th>Notes</th></tr>
+<tr><td>SSH access to medcorum</td><td>Same way you already log in to deploy the other apps on it.</td></tr>
+<tr><td>A web address with https</td><td>A subdomain, e.g. <code>storage.yourcompany.com</code>, pointing to medcorum's existing IP. Not decided yet? Use a placeholder for now and swap it in later &mdash; every <code>YOUR-ADDRESS</code> below is the one spot to change.</td></tr>
+<tr><td>A database</td><td>RDS PostgreSQL 16 in Mumbai (ap-south-1), already decided for this project. Keep it separate from any database the other apps on medcorum use.</td></tr>
+<tr><td>Microsoft app (Entra ID)</td><td>One new "App registration", just for this app's sign-in. Steps in part 4.</td></tr>
+<tr><td>The AWS pieces already made</td><td>Bucket <code>voh-global-storage-prod-654240962242</code>, KMS key, and the policy/role <code>voh-global-storage-api-prod</code> (made by <code>30-iam.sh</code>). Account <code>654240962242</code>, region <code>ap-south-1</code> (Mumbai).</td></tr>
+</table>
+
+<h2>1. Look before you touch anything</h2>
+<p>SSH into medcorum, then run these checks. Nothing here changes anything &mdash; it's just so you know what's already there.</p>
+<pre><code># Is Docker already installed?
+docker --version
+
+# What's already running?
+docker ps
+docker compose ls
+
+# Are ports 3005 and 4005 already used by something else? (should print nothing)
+sudo ss -tlnp | grep -E ':3005|:4005'
+
+# What nginx sites already exist? (don't edit these — just look)
+ls /etc/nginx/sites-enabled/</code></pre>
+<p>Then in the <b>AWS console</b>: open <b>EC2 &rarr; Instances &rarr; medcorum &rarr; Security tab</b>. Look at the field <b>IAM Role</b>. Write down what it says &mdash; either a role name, or "No IAM Role attached". You'll need this in the next step.</p>
+
+<h2>2. Give medcorum permission to use the S3 bucket</h2>
+<p>Which of these two you do depends on what Step 1 showed under <b>IAM Role</b>.</p>
+
+<h3>Case A &mdash; "No IAM Role attached"</h3>
+<p>Simple case. Attach the ready-made instance profile directly:</p>
+<ol>
+<li>EC2 &rarr; medcorum &rarr; <b>Actions &rarr; Security &rarr; Modify IAM role</b>.</li>
+<li>Choose <code>voh-global-storage-api-prod</code> and save.</li>
+</ol>
+
+<h3>Case B &mdash; a role is already attached (the usual case here)</h3>
+<div class="box danger"><b>Do NOT switch the instance to a different role.</b> medcorum can only hold one IAM role at a time. Swapping it to <code>voh-global-storage-api-prod</code> would remove whatever AWS permissions the other apps on this server currently depend on &mdash; it would look fine for Global Storage and quietly break something else.</div>
+<p>Instead, add Global Storage's permission <b>on top of</b> the role that's already there. This only adds rights, nothing is removed:</p>
+<pre><code>aws iam attach-role-policy \
+  --role-name THE-EXISTING-ROLE-NAME-FROM-STEP-1 \
+  --policy-arn arn:aws:iam::654240962242:policy/voh-global-storage-api-prod</code></pre>
+<p>That's it &mdash; no change in the EC2 console needed for this case, since the role medcorum already uses now also carries the new bucket/KMS rights.</p>
+<div class="box warn">Either way, <b>never</b> put an AWS access key in this app's env file. The server gets its S3/KMS rights from the role, not from keys.</div>
+
+<h2>3. Install Docker (skip if Step 1 already showed a version)</h2>
+<pre><code>sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 git nginx certbot python3-certbot-nginx
+sudo usermod -aG docker $USER      # then log out and log in again</code></pre>
+<p>If medcorum already has Docker, nginx, and certbot (likely, since other apps run there), skip this step entirely.</p>
+
+<h2>4. Create the Microsoft sign-in app (Entra ID)</h2>
+<ol>
+<li>Azure portal &rarr; <b>Microsoft Entra ID &rarr; App registrations &rarr; New registration</b>.</li>
+<li>Name: <code>VOH Global Storage</code>. Account type: <b>Accounts in this organizational directory only</b> (single tenant).</li>
+<li>Redirect URI (type <b>Web</b>): <code>https://YOUR-ADDRESS/api/auth/callback/azure-ad</code></li>
+<li>After saving, copy the <b>Application (client) ID</b> and the <b>Directory (tenant) ID</b>.</li>
+<li><b>Certificates &amp; secrets &rarr; New client secret</b>. Copy the secret <b>value</b> now (it is shown only once).</li>
+<li>No special API permissions needed. The default "User.Read" is enough.</li>
+</ol>
+<p>This is a separate app registration from any other app running on medcorum &mdash; each app gets its own.</p>
+<p>Put these three values only in the server's env file (step 6). Never paste them in chat or into git.</p>
+
+<h2>5. Get the code into its own folder</h2>
+<p>Keep it in its own folder, separate from whatever folders the other apps on medcorum live in:</p>
+<pre><code>cd ~
+git clone YOUR-REPO-URL voh-global-storage
+cd voh-global-storage</code></pre>
+
+<h2>6. Fill in the settings</h2>
+<pre><code>cp deploy/.env.production.example deploy/.env.production
+nano deploy/.env.production</code></pre>
+<table>
+<tr><th>Setting</th><th>What to put</th></tr>
+<tr><td><code>NEXTAUTH_URL</code>, <code>CORS_ALLOWED_ORIGINS</code></td><td>Your website address with https, no slash at the end.</td></tr>
+<tr><td><code>NEXTAUTH_SECRET</code></td><td>Random text: <code>openssl rand -base64 32</code></td></tr>
+<tr><td><code>JWT_SECRET</code>, <code>VOH_INTERNAL_SECRETS</code></td><td>Two <i>different</i> random texts: <code>openssl rand -hex 32</code></td></tr>
+<tr><td><code>DATABASE_URL</code>, <code>DIRECT_URL</code></td><td>Your RDS connection text (same value for both). Keep the quotes &mdash; it has an <code>&amp;</code> in it.</td></tr>
+<tr><td><code>AZURE_AD_TENANT_ID / CLIENT_ID / CLIENT_SECRET</code></td><td>From step 4.</td></tr>
+<tr><td><code>AWS_S3_BUCKET</code></td><td><code>voh-global-storage-prod-654240962242</code></td></tr>
+<tr><td><code>AWS_KMS_KEY_ID</code></td><td>The KMS key id from your AWS setup output (<code>config.env</code>).</td></tr>
+</table>
+<div class="box warn">Do <b>not</b> set <code>GS_DEMO_SIGN_IN</code> on this server. It doesn't work in a production build anyway.</div>
+
+<h2>7. Start it</h2>
+<p>The containers are named <code>voh-gs</code> (see <code>name: voh-gs</code> in the compose file) and only listen on <code>127.0.0.1</code>, so they won't clash with whatever the other apps on medcorum are already using.</p>
+<pre><code>docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build</code></pre>
+
+<h3>Create the database tables (one time, and after each update)</h3>
+<pre><code>docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production run --rm --no-deps -u root api \
+  pnpm --filter @gs/database exec prisma migrate deploy</code></pre>
+
+<h3>Check that the API is alive</h3>
+<pre><code>curl http://127.0.0.1:4005/health
+# expected: {"ok":true,"db":true}</code></pre>
+
+<h2>8. Add the new site to nginx, without touching the other ones</h2>
+<p>This adds a new file. It does not edit any existing site file, so the other apps on medcorum keep working exactly as they are.</p>
+<pre><code>sudo cp deploy/nginx.example.conf /etc/nginx/sites-available/voh-gs
+sudo nano /etc/nginx/sites-available/voh-gs      # change server_name to YOUR-ADDRESS
+sudo ln -s /etc/nginx/sites-available/voh-gs /etc/nginx/sites-enabled/
+sudo nginx -t</code></pre>
+<div class="box warn">If <code>nginx -t</code> shows an error here, it is almost always a problem in the <b>new</b> file (e.g. a typo, or the same <code>server_name</code> already used by another site) &mdash; not a reason to touch any of the other sites. Fix the new file and run <code>nginx -t</code> again before reloading.</div>
+<pre><code>sudo systemctl reload nginx      # "reload", not "restart" — keeps the other apps' connections open
+sudo certbot --nginx -d YOUR-ADDRESS</code></pre>
+<p>Certbot only adds the https part for <code>YOUR-ADDRESS</code>; it does not touch certificates for the other domains already on this server. The DNS name must point to medcorum's IP, and ports 80/443 must already be open in its security group (they already are, since other apps use them too). Do <b>not</b> open ports 3005 or 4005 to the internet.</p>
+
+<h2>9. Tell S3 which website may upload (CORS)</h2>
+<p>Run this in AWS CloudShell (or wherever you run the setup scripts):</p>
+<pre><code>cd gs-aws-setup/scripts
+CORS_ORIGIN=https://YOUR-ADDRESS APPLY=1 bash 20-buckets.sh</code></pre>
+<p>(Run it without <code>APPLY=1</code> first to see what it will do.)</p>
+
+<h2>10. Test it - checklist</h2>
+<ol>
+<li>Open your address. You should see the sign-in page. Click <b>Sign in with Microsoft</b>.</li>
+<li>After sign-in you land on Home. Your name is shown at the bottom left.</li>
+<li><b>Upload</b>: on the <i>Files</i> page click <i>New folder</i>, open it, then <i>Upload files</i> (or drag a file in). It should reach <i>Done</i>.</li>
+<li>Upload a big file (about 200 MB). Cut your internet for a few seconds, or press <i>Pause</i> then <i>Continue</i>. It should continue, not start again.</li>
+<li><b>Download</b>: you see the cost check first, then a link. The file should download.</li>
+<li>Sign in as a second person: they can see and download, but cannot delete your files.</li>
+<li><b>Check the other apps on medcorum still work.</b> Open each of them and confirm nothing changed.</li>
+</ol>
+<div class="box ok">Use small test files for the first run. Real files are kept for good.</div>
+
+<h2>11. If something goes wrong</h2>
+<table>
+<tr><th>What you see</th><th>Most likely reason</th></tr>
+<tr><td>Login page says "Microsoft sign-in is not set up"</td><td><code>AZURE_AD_*</code> values are missing or the container was not restarted.</td></tr>
+<tr><td>Login says "does not belong to the company"</td><td><code>AZURE_AD_TENANT_ID</code> is wrong, or the person used a personal Microsoft account.</td></tr>
+<tr><td>Login says "storage service is not available"</td><td>Web cannot reach the API, or <code>VOH_INTERNAL_SECRETS</code> is missing. Check <code>docker compose logs api</code>.</td></tr>
+<tr><td>Upload fails at the first part with a network error</td><td>CORS is not set for your address (step 9), or the address has a typo / trailing slash.</td></tr>
+<tr><td>"STORAGE_NOT_CONFIGURED" (503)</td><td><code>AWS_S3_BUCKET</code> is empty.</td></tr>
+<tr><td>"Access Denied" from S3</td><td>Step 2 wasn't applied, or was applied to the wrong role name.</td></tr>
+<tr><td><b>A different app on medcorum stopped working</b> after this guide</td><td>Almost always means Step 2 Case A was used by mistake instead of Case B &mdash; i.e. the instance's IAM role got <i>replaced</i> instead of having a policy <i>added</i> to it. Re-attach the original role in EC2 &rarr; Security &rarr; Modify IAM role, then redo Step 2 Case B properly.</td></tr>
+<tr><td>Checks say "must be opened with https"</td><td>The page was opened with plain http. Use the https address.</td></tr>
+</table>
+<p>See the logs: <code>docker compose -f deploy/docker-compose.prod.yml logs -f api web</code></p>
+
+<h2>12. Update later</h2>
+<pre><code>cd ~/voh-global-storage
+git pull
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+# then run the migrate command from step 7 again</code></pre>
+
+<h2>What is not done yet (on purpose)</h2>
+<ul>
+<li>Previews of videos and images inside the website (removed to keep things simple; people download the file instead).</li>
+<li>Budget alert and CloudTrail data events (scripts are ready, waiting for the budget email and amount).</li>
+<li>The real-S3 smoke test <code>pnpm smoke:s3</code> (needs the limited test key on your PC).</li>
+</ul>
+</body>
+</html>

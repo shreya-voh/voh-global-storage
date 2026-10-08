@@ -1,0 +1,48 @@
+{
+  "Rules": [
+    {
+      "ID": "abort-incomplete-multipart-7d",
+      "Status": "Enabled",
+      "Filter": {},
+      "AbortIncompleteMultipartUpload": {
+        "DaysAfterInitiation": 7
+      }
+    },
+    {
+      "ID": "expire-old-versions-30d",
+      "Status": "Enabled",
+      "Filter": {},
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 30
+      }
+    },
+    {
+      "ID": "remove-expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": {},
+      "Expiration": {
+        "ExpiredObjectDeleteMarker": true
+      }
+    },
+    {
+      "ID": "expire-phase1-test-objects",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "_phase1-test/"
+      },
+      "Expiration": {
+        "Days": 1
+      }
+    },
+    {
+      "ID": "expire-test-client-1d",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "clients/zz-test/"
+      },
+      "Expiration": {
+        "Days": 1
+      }
+    }
+  ]
+}

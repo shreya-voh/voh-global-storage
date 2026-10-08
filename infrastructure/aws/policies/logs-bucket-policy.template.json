@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::__LOGS_BUCKET__", "arn:aws:s3:::__LOGS_BUCKET__/*"],
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+    },
+    {
+      "Sid": "AllowS3ServerAccessLogs",
+      "Effect": "Allow",
+      "Principal": { "Service": "logging.s3.amazonaws.com" },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::__LOGS_BUCKET__/access-logs/*",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "__ACCOUNT_ID__" },
+        "ArnLike": { "aws:SourceArn": "arn:aws:s3:::__PREFIX__-*" }
+      }
+    },
+    {
+      "Sid": "AllowS3Inventory",
+      "Effect": "Allow",
+      "Principal": { "Service": "s3.amazonaws.com" },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::__LOGS_BUCKET__/inventory/*",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "__ACCOUNT_ID__" },
+        "ArnLike": { "aws:SourceArn": "arn:aws:s3:::__PREFIX__-*" }
+      }
+    }
+  ]
+}

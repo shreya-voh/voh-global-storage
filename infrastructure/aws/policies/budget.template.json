@@ -1,0 +1,7 @@
+{
+  "BudgetName": "__PREFIX__-monthly",
+  "BudgetType": "COST",
+  "TimeUnit": "MONTHLY",
+  "BudgetLimit": { "Amount": "__BUDGET_USD__", "Unit": "USD" },
+  "CostFilters": { "TagKeyValue": ["user:project$global-storage"] }
+}

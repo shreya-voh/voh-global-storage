@@ -1,0 +1,115 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phase 0 Workbook</title>
+<style>:root{--bg:#fff;--fg:#1f2937;--mut:#6b7280;--acc:#0b5fa5;--bd:#d9dee5;--code:#f3f5f8;--th:#eef3f9;--ok:#157347;--warn:#b45309;--def:#6b5bd6;--okbg:#eef9f2}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#e5e7eb;--mut:#9ca3af;--acc:#6db3f2;--bd:#2f3640;--code:#1d232a;--th:#1f2832;--ok:#4cc38a;--warn:#f0b35a;--def:#a99bff;--okbg:#14261d}}
+body{background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,Segoe UI,Arial,sans-serif;margin:0}
+main{max-width:1180px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:2rem;margin:.2em 0}h2{margin-top:2.2em;padding-top:.6em;border-top:2px solid var(--bd);color:var(--acc)}h3{margin-top:1.6em}
+.sub{color:var(--mut)}
+table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92rem;display:block;overflow-x:auto}
+th,td{border:1px solid var(--bd);padding:7px 10px;text-align:left;vertical-align:top}th{background:var(--th)}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.88em}
+.box{border-left:4px solid var(--acc);background:var(--code);padding:10px 16px;margin:1em 0;border-radius:4px}
+.warn{border-left-color:var(--warn)}
+tr.closed td{background:var(--okbg)}
+.st{display:inline-block;padding:1px 9px;border-radius:99px;font-size:.8rem;border:1px solid var(--bd)}
+.st.done{color:var(--ok);border-color:var(--ok)}.st.open{color:var(--warn);border-color:var(--warn)}.st.def{color:var(--def);border-color:var(--def)}.st.skip{color:var(--mut)}
+@media print{h2{break-after:avoid}}</style></head><body><main>
+
+<h1>Phase 0 Workbook — Discovery &amp; Architecture</h1>
+<p class="sub">Project: VOH Global Storage &nbsp;·&nbsp; Source: <a href="../01-technical-implementation.html">Technical Implementation (Section 25, Phase 0; Sections 1.8 and 29)</a> &nbsp;·&nbsp; Updated: 7 Oct 2026</p>
+
+<div class="box"><b>Phase 0 status: DONE.</b> The decisions that blocked AWS setup are answered. The technical document is now <b>v1.0</b>. <b>Phase 1 (AWS Foundation) can start.</b><br>
+Decisions: <b>9 closed</b>, <b>7 using the recommended default</b> (team questions were skipped), <b>10 still open</b> (none of them blocks Phase 1).</div>
+
+<h2>1. Exit criteria</h2>
+<table><tr><th>Criterion (from the technical document)</th><th>Status</th><th>Note</th></tr>
+<tr><td>AWS-blocking decisions closed: OD-01, 02, 07, 09, 10</td><td><span class="st done">Done</span></td><td>Mumbai · existing account · KMS · no Object Lock · RDS</td></tr>
+<tr><td>Compliance answer (OD-17)</td><td><span class="st done">Closed (risk accepted)</span></td><td>Owner: nothing sensitive to hide inside the company. No legal review was done. Revisit if patient data or client contracts require it.</td></tr>
+<tr><td>Microsoft login app requested (Request A)</td><td><span class="st open">Owner will do it</span></td><td>The owner is the IT admin. It is needed from Phase 2, not for Phase 1. See section 5.</td></tr>
+<tr><td>Technical document updated to v1.0</td><td><span class="st done">Done</span></td><td>Section 1.8 lists the answers; Section 29 lists all decisions.</td></tr>
+</table>
+
+<h2>2. Answers recorded (7 Oct 2026)</h2>
+<table><tr><th>Question</th><th>Answer</th><th>What changed in the document</th></tr>
+<tr><td>Region</td><td>Mumbai (ap-south-1)</td><td>Section 11.2</td></tr>
+<tr><td>AWS account</td><td>Use the existing account</td><td>New Section 11.2a with safety rules; account-wide Block Public Access must <b>not</b> be turned on</td></tr>
+<tr><td>Encryption</td><td>KMS</td><td>Sections 11.5 and 17</td></tr>
+<tr><td>Object Lock</td><td>No</td><td>Removed from the plan</td></tr>
+<tr><td>Database</td><td>RDS</td><td>Section 22</td></tr>
+<tr><td>Who can see the files</td><td>Everyone in the company; nothing to hide</td><td>Single role confirmed; risks R8 and R20 updated</td></tr>
+<tr><td>Microsoft login app</td><td>The owner is the IT admin and has the credentials</td><td>Next steps and Phase 0 status</td></tr>
+<tr><td>Does the tenant force MFA?</td><td>No</td><td>Risk R8: accepted by the owner</td></tr>
+<tr><td>Where is the existing 10 TB?</td><td>On employees' own laptops (synced from SharePoint). The team archives it manually. Global Storage is for future archive use.</td><td>Section 21 rewritten: no bulk migration project; Phase 11 is now a small onboarding phase</td></tr>
+<tr><td>Upload speed</td><td>About 30 minutes for 100 GB (about 450 Mbps)</td><td>Section 12: 150 GB takes about 45 minutes from the office</td></tr>
+<tr><td>Questions for the Design/Media team</td><td>Skipped (archive-only storage)</td><td>Recommended defaults used (OD-11 to 14, 20 to 22)</td></tr>
+</table>
+
+<h2>3. Task checklist</h2>
+<table><tr><th>Task</th><th>Who</th><th>Status</th></tr>
+<tr><td>Create the project folder and keep the approved documents inside it</td><td>Technical owner</td><td><span class="st done">Done</span></td></tr>
+<tr><td>Choose project name, ports and package names (API 4005, web 3005, <code>@gs/*</code>, <code>GS-</code>)</td><td>Technical owner</td><td><span class="st done">Done</span></td></tr>
+<tr><td>Close the AWS-blocking decisions (OD-01, 02, 07, 09, 10)</td><td>Owner</td><td><span class="st done">Done</span></td></tr>
+<tr><td>Compliance answer (OD-17)</td><td>Owner</td><td><span class="st done">Done (risk accepted)</span></td></tr>
+<tr><td>Tenant MFA question (OD-05)</td><td>Owner (IT admin)</td><td><span class="st done">Done: no MFA in the tenant</span></td></tr>
+<tr><td>Where the existing 10 TB lives (OD-03)</td><td>Owner</td><td><span class="st done">Done</span></td></tr>
+<tr><td>Upload speed test</td><td>Owner</td><td><span class="st done">Done: about 450 Mbps. Optional: test from 1–2 remote users</span></td></tr>
+<tr><td>Questions to the Design/Media team</td><td>—</td><td><span class="st skip">Skipped by the owner</span></td></tr>
+<tr><td>Legal request (Request B)</td><td>—</td><td><span class="st skip">Not needed (owner accepted the risk)</span></td></tr>
+<tr><td>Update the technical document to v1.0</td><td>Technical owner</td><td><span class="st done">Done</span></td></tr>
+<tr><td>Create the Microsoft login app (Entra app registration)</td><td>Owner (IT admin)</td><td><span class="st open">Pending — needed before Phase 2</span></td></tr>
+</table>
+
+<h2>4. Decision log (all 26)</h2>
+<p>Green rows are closed. The "Using recommendation" rows can change later if the team disagrees.</p>
+<table><tr><th>ID</th><th>Decision</th><th>Answer or recommendation</th><th>Status</th><th>Needed before</th></tr>
+<tr class="closed"><td><b>OD-01</b></td><td><b>AWS region</b> (and Transfer Acceleration yes/no)</td><td>Mumbai (ap-south-1).</td><td><span class="st done">Closed</span></td><td>Phase 1</td></tr>
+<tr class="closed"><td><b>OD-02</b></td><td><b>AWS account structure</b> (new dedicated account? backup in second account?)</td><td>Use the existing AWS account. Keep Global Storage separate inside it (Section 11.2a).</td><td><span class="st done">Closed</span></td><td>Phase 1</td></tr>
+<tr class="closed"><td><b>OD-03</b></td><td><b>Where is the existing 10 TB now</b>, and which migration method</td><td>Data is on employees' laptops (synced from SharePoint). The team archives it manually, project by project. No bulk migration. Global Storage is for future archive use.</td><td><span class="st done">Closed</span></td><td>Phase 11 (ask early)</td></tr>
+<tr class=""><td><b>OD-04</b></td><td><b>Technical-owner tasks without an admin role</b> (settings, full audit log, blocking users, purge): do them outside the app, or add a small fixed list of owner emails for a few admin screens?</td><td>Outside the app in the first release (matches "single role")</td><td><span class="st open">Open</span></td><td>Phase 2</td></tr>
+<tr class="closed"><td><b>OD-05</b></td><td><b>MFA:</b> none in the app is approved. Does the company's Entra tenant already enforce MFA on sign-in?</td><td>The Microsoft tenant does not force MFA. The app adds none (approved). Risk accepted by the owner.</td><td><span class="st done">Closed</span></td><td>Phase 2</td></tr>
+<tr class="closed"><td><b>OD-06</b></td><td><b>Confirm: all employees may see all clients and files</b>, including any confidential or patient-related content</td><td>Yes. All employees may see all clients and files ("nothing to hide inside the company").</td><td><span class="st done">Closed</span></td><td>Phase 2</td></tr>
+<tr class="closed"><td><b>OD-07</b></td><td><b>Encryption:</b> SSE-KMS or SSE-S3</td><td>KMS (customer-managed key with Bucket Key).</td><td><span class="st done">Closed</span></td><td>Phase 1</td></tr>
+<tr class=""><td><b>OD-08</b></td><td><b>Backup level for Phase 1:</b> is versioning + DB backup enough, or is the second-account replica required at launch? Targets for RPO/RTO.</td><td>Replica in Phase 2, but required before the migrated data is deleted from old storage</td><td><span class="st open">Open</span></td><td>Phase 10</td></tr>
+<tr class="closed"><td><b>OD-09</b></td><td><b>Is Object Lock required?</b> (must be decided <b>before the production bucket is created</b>)</td><td>No Object Lock.</td><td><span class="st done">Closed</span></td><td>Phase 1</td></tr>
+<tr class="closed"><td><b>OD-10</b></td><td><b>Database hosting:</b> RDS or Docker PostgreSQL on EC2</td><td>RDS PostgreSQL.</td><td><span class="st done">Closed</span></td><td>Phase 1</td></tr>
+<tr class=""><td><b>OD-11</b></td><td><b>Archive checklist routine:</b> how will the team compare the report with SharePoint (file count and total size) and who signs off before removing the SharePoint copy?</td><td>A written 6-step routine (Section 13.8); the person who archives does the check</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 5</td></tr>
+<tr class=""><td><b>OD-12</b></td><td><b>Is the system verification enough?</b> It proves the selected files arrived intact, but not that the whole SharePoint folder was selected. Accept this plus the manual comparison?</td><td>Yes, with the manual comparison and the typed confirmation</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 5</td></tr>
+<tr class=""><td><b>OD-13</b></td><td><b>Keep previews in SharePoint</b> after cleanup?</td><td>Yes, if SharePoint space allows</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 5</td></tr>
+<tr class=""><td><b>OD-14</b></td><td><b>Preview generation:</b> manual only, or MediaConvert automation (and when)</td><td>Manual in Phase 1; automation Phase 2</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 7</td></tr>
+<tr class=""><td><b>OD-15</b></td><td><b>Retention:</b> how long must files be kept; soft-delete window (30 days?); version retention (30 days?)</td><td>Get legal/contract answer</td><td><span class="st open">Open</span></td><td>Phase 10</td></tr>
+<tr class=""><td><b>OD-16</b></td><td><b>Download rules:</b> confirm threshold (10 GB?), strong-warning threshold (100 GB?), monthly per-user limit, who pays</td><td>Start with the defaults, tune after the pilot</td><td><span class="st open">Open</span></td><td>Phase 8</td></tr>
+<tr class="closed"><td><b>OD-17</b></td><td><b>Healthcare compliance:</b> does media include patient data? HIPAA/GDPR? BAA with AWS? Data region rules? Consent storage?</td><td>Owner accepted: nothing sensitive to hide among employees. No legal review was done. Patient data, HIPAA and BAA were not confirmed. Revisit if patient data or client contracts require it.</td><td><span class="st done">Closed (risk accepted by owner)</span></td><td>Phase 1</td></tr>
+<tr class=""><td><b>OD-18</b></td><td><b>Upload tool:</b> browser only, or desktop helper; Uppy or custom engine; firewall/VPN checks</td><td>PoC decides; plan helper for Phase 2</td><td><span class="st open">Open</span></td><td>Phase 4</td></tr>
+<tr class=""><td><b>OD-19</b></td><td><b>Deployment platform and domain</b> (EC2 + Docker + Nginx as other VOH apps?) and who runs deployments</td><td>EC2 + Docker, same as other VOH apps</td><td><span class="st open">Open</span></td><td>Phase 1</td></tr>
+<tr class=""><td><b>OD-20</b></td><td><b>Archive cleanup safety:</b> is the starter's typed confirmation enough, or must a second person confirm too?</td><td>Typed confirmation plus the system re-check in Phase 1; second person optional</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 5</td></tr>
+<tr class=""><td><b>OD-21</b></td><td><b>Folder mapping rules</b> from existing SharePoint folders to categories; naming of clients and events</td><td>Review real folder samples</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 5</td></tr>
+<tr class=""><td><b>OD-22</b></td><td><b>Delete and restore rule:</b> only the uploader (assumed), or any employee?</td><td>Uploader only</td><td><span class="st def">Using recommendation (team input skipped)</span></td><td>Phase 2</td></tr>
+<tr class=""><td><b>OD-23</b></td><td><b>Support and maintenance owner</b> after go-live</td><td>Name one person and a backup</td><td><span class="st open">Open</span></td><td>Phase 13</td></tr>
+<tr class=""><td><b>OD-24</b></td><td><b>Monthly AWS budget limit</b> and alert recipients</td><td>Set from Section 20 after pilot</td><td><span class="st open">Open</span></td><td>Phase 1 (initial) / Phase 8</td></tr>
+<tr class=""><td><b>OD-25</b></td><td><b>Prisma version</b> (Work Assistant is on 5.22, CRM on 6.x)</td><td>Start on current Prisma 6 and pin it</td><td><span class="st open">Open</span></td><td>Phase 3</td></tr>
+<tr class=""><td><b>OD-26</b></td><td><b>Secrets storage:</b> <code>.env</code> on the server or SSM Parameter Store</td><td><code>.env</code> (mode 600) in Phase 1, SSM later</td><td><span class="st open">Open</span></td><td>Phase 1</td></tr>
+</table>
+
+<h2>5. What the owner needs to do next</h2>
+<h3>A. Create the Microsoft login app (before Phase 2)</h3>
+<p>You are the IT admin, so you can do this yourself in the Microsoft Entra admin center. <b>Never paste the client secret into chat.</b> Keep it in the company vault, or in a local <code>.env</code> file that git ignores.</p>
+<ol>
+<li>Create a new app registration named <b>VOH Global Storage</b>. Account type: <b>this organization only</b> (single tenant).</li>
+<li>Add the redirect URI for development: <code>http://localhost:3005/api/auth/callback/azure-ad</code>. The production address is added later, when the domain is chosen.</li>
+<li>Create a client secret. Save it in the vault.</li>
+<li>Note down the <b>Tenant ID</b> and the <b>Application (client) ID</b>. No Microsoft Graph or SharePoint permission is needed, because the archive upload is manual.</li>
+</ol>
+
+<h3>B. Before Phase 1 (AWS Foundation)</h3>
+<ul>
+<li>Make sure your AWS permissions allow creating S3 buckets, a KMS key, IAM roles, and CloudTrail and Budgets settings in the existing account.</li>
+<li>Write down the names of the existing buckets (for example the news bucket) so we never reuse them.</li>
+<li>Decide who will run AWS commands: either you run them, or you set up a login on this computer (an AWS profile or SSO) and I run the commands with your approval each time. <b>Do not paste access keys or passwords into chat.</b></li>
+</ul>
+
+<div class="box warn"><b>Important safety point for the existing AWS account.</b> The news bucket of VOH-Backend uses <code>public-read</code> for article images. If anyone turns on <b>account-wide</b> "Block Public Access", those images will stop working. For Global Storage we turn it on <b>for our own buckets only</b>. Details are in Section 11.2a of the technical document.</div>
+
+<h2>6. Next: Phase 1 — AWS Foundation</h2>
+<p>Create, in the existing account and in Mumbai: <b>one</b> prod bucket (there is no dev or staging in AWS) with versioning, KMS encryption and Block Public Access (bucket level); a logs bucket; one new KMS key; the API and purge IAM roles; cost tags; CloudTrail coverage; AWS Budgets. Then prove it with one test file stored as Glacier Instant Retrieval. See the <a href="../phase-1/phase-1-runbook.html">Phase 1 runbook</a>.</p>
+
+</main></body></html>

@@ -1,0 +1,27 @@
+name: voh-gs-local
+
+# Local PostgreSQL for Global Storage only. Same idea as VOH-Work-Assistant's infra file.
+# Host port 5434 on purpose: 5432 is used by the other VOH apps, 5433 may be taken too.
+# These are LOCAL DEVELOPMENT credentials only.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: voh_gs_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${GS_DB_USER:-gs}
+      POSTGRES_PASSWORD: ${GS_DB_PASSWORD:-gs}
+      POSTGRES_DB: ${GS_DB_NAME:-voh_global_storage}
+    ports:
+      - "${GS_DB_PORT:-5434}:5432"
+    volumes:
+      - gs-db-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GS_DB_USER:-gs} -d ${GS_DB_NAME:-voh_global_storage}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  gs-db-data:

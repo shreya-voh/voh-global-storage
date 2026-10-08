@@ -1,0 +1,12 @@
+# API image. Build from the repository root:  docker build -f deploy/Dockerfile.api -t voh-gs-api .
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/* \
+ && corepack enable
+WORKDIR /app
+COPY . .
+RUN pnpm install --frozen-lockfile \
+ && pnpm --filter @gs/contracts --filter @gs/database --filter @gs/api build
+ENV NODE_ENV=production
+EXPOSE 4005
+USER node
+CMD ["node", "apps/api/dist/index.js"]

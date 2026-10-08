@@ -1,0 +1,22 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-logs-after-365d",
+      "Status": "Enabled",
+      "Filter": {},
+      "Expiration": { "Days": 365 }
+    },
+    {
+      "ID": "expire-old-versions-30d",
+      "Status": "Enabled",
+      "Filter": {},
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 }
+    },
+    {
+      "ID": "abort-incomplete-multipart-7d",
+      "Status": "Enabled",
+      "Filter": {},
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+# Production / test server. Run from the repository root:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+# The database is RDS (set DATABASE_URL in the env file). For a quick test without RDS, add:  --profile localdb
+# AWS access: no keys here. The server's IAM role (instance profile) gives the access.
+name: voh-gs
+
+services:
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile.api }
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+    # Not published to the internet. Only the web container (and you, on the server) can reach it.
+    expose: ["4005"]
+    ports: ["127.0.0.1:4005:4005"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4005/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      API_URL: http://api:4005
+    depends_on: [api]
+    ports: ["127.0.0.1:3005:3005"]
+
+  # Only with:  --profile localdb   (testing without RDS)
+  localdb:
+    profiles: [localdb]
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gs
+      POSTGRES_PASSWORD: ${LOCALDB_PASSWORD:-change-me-for-test}
+      POSTGRES_DB: voh_global_storage
+    volumes: [localdb:/var/lib/postgresql/data]
+
+volumes:
+  localdb:

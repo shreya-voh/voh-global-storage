@@ -1,0 +1,16 @@
+{
+  "Id": "weekly-all-objects",
+  "IsEnabled": true,
+  "Destination": {
+    "S3BucketDestination": {
+      "Bucket": "arn:aws:s3:::__LOGS_BUCKET__",
+      "AccountId": "__ACCOUNT_ID__",
+      "Format": "CSV",
+      "Prefix": "inventory/__BUCKET__",
+      "Encryption": { "SSES3": {} }
+    }
+  },
+  "Schedule": { "Frequency": "Weekly" },
+  "IncludedObjectVersions": "Current",
+  "OptionalFields": ["Size", "LastModifiedDate", "StorageClass", "ETag", "EncryptionStatus", "ChecksumAlgorithm"]
+}

@@ -1,0 +1,133 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phase 1 Runbook</title>
+<style>:root{--bg:#fff;--fg:#1f2937;--mut:#6b7280;--acc:#0b5fa5;--bd:#d9dee5;--code:#f3f5f8;--th:#eef3f9;--ok:#157347;--warn:#b45309}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#e5e7eb;--mut:#9ca3af;--acc:#6db3f2;--bd:#2f3640;--code:#1d232a;--th:#1f2832;--ok:#4cc38a;--warn:#f0b35a}}
+body{background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,Segoe UI,Arial,sans-serif;margin:0}
+main{max-width:1020px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:2rem;margin:.2em 0}h2{margin-top:2.2em;padding-top:.6em;border-top:2px solid var(--bd);color:var(--acc)}h3{margin-top:1.6em}
+.sub{color:var(--mut)}
+table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92rem;display:block;overflow-x:auto}
+th,td{border:1px solid var(--bd);padding:7px 10px;text-align:left;vertical-align:top}th{background:var(--th)}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.88em}
+pre{background:var(--code);border:1px solid var(--bd);padding:12px 14px;overflow-x:auto;border-radius:8px;font-size:.85rem;line-height:1.45}
+pre code{padding:0;background:none}
+.box{border-left:4px solid var(--acc);background:var(--code);padding:10px 16px;margin:1em 0;border-radius:4px}
+.warn{border-left-color:var(--warn)}
+.st{display:inline-block;padding:1px 9px;border-radius:99px;font-size:.8rem;border:1px solid var(--bd);white-space:nowrap}
+.st.open{color:var(--warn);border-color:var(--warn)}.st.done{color:var(--ok);border-color:var(--ok)}
+@media print{h2{break-after:avoid}pre,table{break-inside:avoid}}</style></head><body><main>
+
+<h1>Phase 1 Runbook — AWS Foundation</h1>
+<p class="sub">Project: VOH Global Storage &nbsp;·&nbsp; Source: <a href="../01-technical-implementation.html">Technical Implementation, Section 25 (Phase 1), Sections 11 and 17</a> &nbsp;·&nbsp; Updated: 7 Oct 2026</p>
+
+<div class="box"><b>Status (8 Oct 2026): partly applied and verified.</b> Done in account 654240962242 (Mumbai): the KMS key, the logs bucket and the prod bucket. <code>90-verify.sh</code> said ALL CHECKS PASSED. The IAM roles (<code>30-iam.sh</code>) were created too. <b>Still to do:</b> budget (<code>40-budget-and-audit.sh</code>), the CloudTrail selector (by hand), and a check that the existing news images still load.</div>
+
+<div class="box"><b>There is only ONE environment: prod.</b> No dev and no staging bucket exists in AWS. Local development uses Docker PostgreSQL on a laptop. Test objects in AWS go under <code>_phase1-test/</code> in the prod bucket, and a lifecycle rule deletes them after 1 day.</div>
+
+<h2>1. What gets created</h2>
+<p>In the <b>existing AWS account</b>, in <b>Mumbai (ap-south-1)</b>. Everything is tagged <code>project=global-storage</code>.</p>
+<table><tr><th>Resource</th><th>Name</th><th>Script</th></tr>
+<tr><td>KMS key + alias + yearly rotation</td><td><code>alias/voh-global-storage</code></td><td><code>10-kms.sh</code></td></tr>
+<tr><td>Logs bucket (SSE-S3: S3 log delivery cannot write to a KMS bucket)</td><td><code>voh-global-storage-logs-&lt;account-id&gt;</code></td><td><code>20-buckets.sh</code></td></tr>
+<tr><td>Main bucket (KMS + Bucket Key, versioning, Block Public Access, ACLs off, lifecycle, CORS, access logs, weekly inventory, bucket policy)</td><td><code>voh-global-storage-prod-&lt;account-id&gt;</code></td><td><code>20-buckets.sh</code></td></tr>
+<tr><td>API role (S3 + KMS only, <b>no delete rights</b>) + instance profile for the EC2 server</td><td><code>voh-global-storage-api-prod</code></td><td><code>30-iam.sh</code></td></tr>
+<tr><td>Purge role (the only identity allowed to delete versions, MFA required)</td><td><code>voh-global-storage-purge</code></td><td><code>30-iam.sh</code></td></tr>
+<tr><td>Monthly budget with alerts, cost tag</td><td><code>voh-global-storage-monthly</code></td><td><code>40-budget-and-audit.sh</code></td></tr>
+<tr><td>Check that everything works</td><td></td><td><code>90-verify.sh</code></td></tr>
+</table>
+
+<h3>Variable names</h3>
+<p>The scripts, <code>config.env</code> and the CLI instructions use the same names:</p>
+<table><tr><th>Variable</th><th>Meaning</th><th>Value</th></tr>
+<tr><td><code>AWS_REGION</code>, <code>AWS_DEFAULT_REGION</code></td><td>AWS region</td><td><code>ap-south-1</code></td></tr>
+<tr><td><code>ACCOUNT_ID</code></td><td>AWS account number</td><td>automatic (<code>aws sts get-caller-identity</code>)</td></tr>
+<tr><td><code>PREFIX</code></td><td>Name prefix</td><td><code>voh-global-storage</code></td></tr>
+<tr><td><code>ENV</code></td><td>Environment</td><td><code>prod</code> (the scripts refuse anything else)</td></tr>
+<tr><td><code>BUCKET</code></td><td>Main bucket</td><td><code>$PREFIX-$ENV-$ACCOUNT_ID</code></td></tr>
+<tr><td><code>LOGS_BUCKET</code></td><td>Logs bucket</td><td><code>$PREFIX-logs-$ACCOUNT_ID</code></td></tr>
+<tr><td><code>KEY_ID</code>, <code>KEY_ARN</code></td><td>KMS key</td><td>created in step 1</td></tr>
+</table>
+
+<h2>2. Safety rules for the shared account</h2>
+<ul>
+<li><b>Dry run is the default.</b> Nothing changes until you set <code>APPLY=1</code>.</li>
+<li>The scripts <b>never touch account-level settings</b>. In particular they do <b>not</b> turn on account-wide Block Public Access. The news bucket of VOH-Backend uses <code>public-read</code> for article images, and an account-wide block would break them.</li>
+<li>The bucket script <b>refuses</b> to touch a bucket that exists but is not tagged <code>project=global-storage</code>.</li>
+<li>CloudTrail is <b>not changed by script</b>, because <code>put-event-selectors</code> replaces existing settings. You merge it by hand (step 6).</li>
+<li><b>Never paste access keys, secrets or passwords into chat.</b></li>
+</ul>
+
+<h2>3. Before you start (one time)</h2>
+<ol>
+<li>Install the <b>AWS CLI v2</b>: <code>winget install Amazon.AWSCLI</code>. Open a new <b>Git Bash</b> window and check <code>aws --version</code>.</li>
+<li>Log in. The safest way is SSO: <code>aws configure sso</code>, then <code>aws sso login --profile &lt;name&gt;</code>. Put the profile name in <code>config.env</code> as <code>AWS_PROFILE</code>.</li>
+<li>Check who you are: <code>aws sts get-caller-identity</code>. Make sure it is the <b>right account</b>.</li>
+<li>Your permissions must allow creating S3 buckets, a KMS key, IAM roles and policies, and AWS Budgets. An administrator account is the simplest.</li>
+<li>List your buckets (<code>aws s3 ls</code>) and note the names of the news and resume buckets. We never reuse them.</li>
+<li>Copy the config: <code>cp config.env.example config.env</code> in <code>infrastructure/aws</code>. Fill in <code>AWS_PROFILE</code> (if you use one), <code>BUDGET_EMAIL</code>, and later <code>CORS_ORIGIN</code>.</li>
+</ol>
+
+<h2>4. Steps</h2>
+<p>All commands run in <b>Git Bash</b> from <code>VOH-Global-Storage/infrastructure/aws</code>. Run each script once <b>without</b> <code>APPLY=1</code> first and read what it prints.</p>
+
+<h3>Step 1 — Dry run (changes nothing)</h3>
+<pre><code>cd /c/Users/Rentobee/Desktop/VOH_Projects/VOH-Global-Storage/infrastructure/aws
+bash scripts/10-kms.sh
+bash scripts/20-buckets.sh
+bash scripts/30-iam.sh
+bash scripts/40-budget-and-audit.sh</code></pre>
+<p>Each line starting with <code>[dry-run]</code> is something that would be created. Check the account ID in the first line.</p>
+
+<h3>Step 2 — KMS key</h3>
+<pre><code>APPLY=1 bash scripts/10-kms.sh</code></pre>
+
+<h3>Step 3 — Logs bucket and main bucket</h3>
+<pre><code>APPLY=1 bash scripts/20-buckets.sh</code></pre>
+
+<h3>Step 4 — Verify</h3>
+<pre><code>bash scripts/90-verify.sh        # must say ALL CHECKS PASSED</code></pre>
+<p>It checks the bucket settings, then uploads a tiny file and a 20 MB multipart file as Glacier Instant Retrieval under <code>_phase1-test/</code>, reads them back, checks that anonymous access gives 403, and checks that deleting a version is denied.</p>
+
+<h3>Step 5 — IAM roles and budget</h3>
+<pre><code>APPLY=1 bash scripts/30-iam.sh
+APPLY=1 bash scripts/40-budget-and-audit.sh</code></pre>
+<p>Attach the instance profile <code>voh-global-storage-api-prod</code> to the EC2 server when it exists. Confirm the budget email if AWS asks. In Billing → Cost allocation tags, check that the tag <code>project</code> is <b>active</b> (it can take up to 24 hours).</p>
+
+<h3>Step 6 — CloudTrail data events for the bucket (by hand)</h3>
+<ol>
+<li>Find your existing trail: <code>aws cloudtrail describe-trails</code>.</li>
+<li>Read its settings: <code>aws cloudtrail get-event-selectors --trail-name &lt;name&gt;</code>.</li>
+<li>Add the selector printed by step 5 (<code>.rendered/cloudtrail-data-events.json</code>) <b>together with the existing ones</b>, then apply in <b>one</b> <code>put-event-selectors</code> call. Applied alone, it erases the existing settings.</li>
+<li>If there is no trail, create one (multi-region, log file validation on) and then add the selector.</li>
+</ol>
+
+<h2>5. Done when</h2>
+<table><tr><th>Check</th><th>How to see it</th><th>Status</th></tr>
+<tr><td>A test object is stored as GLACIER_IR and read back at once</td><td><code>90-verify.sh</code></td><td><span class="st done">Passed 8 Oct</span></td></tr>
+<tr><td>It is encrypted with the KMS key</td><td><code>90-verify.sh</code></td><td><span class="st done">Passed 8 Oct</span></td></tr>
+<tr><td>Public access fails (HTTP 403)</td><td><code>90-verify.sh</code></td><td><span class="st done">Passed 8 Oct</span></td></tr>
+<tr><td>Deleting an object version is denied</td><td><code>90-verify.sh</code></td><td><span class="st done">Passed 8 Oct</span></td></tr>
+<tr><td>Account-level Block Public Access is unchanged, and the news images still load</td><td>Info line at the end of <code>90-verify.sh</code>; open an article image</td><td><span class="st open">Not run yet</span></td></tr>
+<tr><td>Budget email subscription confirmed</td><td>Inbox and Budgets console</td><td><span class="st open">Not run yet</span></td></tr>
+<tr><td>CloudTrail records object reads of the bucket</td><td>CloudTrail event history, after step 6</td><td><span class="st open">Not run yet</span></td></tr>
+</table>
+
+<h2>6. Good to know</h2>
+<ul>
+<li><b>One environment means test data lives in prod.</b> Keep every test under <code>_phase1-test/</code>. Automated tests of the application use a simulated S3, not AWS. For manual tests from a laptop, give the person an IAM policy limited to that prefix.</li>
+<li>"Delete" in the dashboard changes <b>only the database</b>. The S3 file is not touched, so the API role needs no delete right.</li>
+<li>Glacier Instant Retrieval bills at least <b>90 days</b> per object, even for test files. The test files are tiny, so this costs a few cents.</li>
+<li>Because versions cannot be deleted, a bucket cannot be emptied with normal rights. To undo Phase 1, assume the purge role (with MFA), delete the versions, then delete the bucket. If the purge role does not exist yet, an admin can remove the third statement from the bucket policy. This is on purpose.</li>
+<li>CORS stays unset until the website address is known (decision OD-19). Put it in <code>config.env</code> as <code>CORS_ORIGIN</code> and run <code>20-buckets.sh</code> again.</li>
+<li>Check Mumbai prices and feature availability before the final cost estimate.</li>
+</ul>
+
+<h2>7. What I need from you</h2>
+<ol>
+<li>Install the AWS CLI and log in (section 3). <b>Do not paste keys in chat.</b></li>
+<li>Tell me which way to continue:
+  <ul><li><b>A.</b> You run the steps and tell me the results (paste <i>output</i>, never secrets).</li>
+  <li><b>B.</b> You log in on this computer, and I run each command here with your approval each time.</li></ul></li>
+<li>Check the placeholders: monthly budget (100 USD is a guess), alert email, and the website address for CORS (can wait).</li>
+</ol>
+
+</main></body></html>
