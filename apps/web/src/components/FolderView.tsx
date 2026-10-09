@@ -44,10 +44,13 @@ export function FolderView({ folderId }: { folderId: string | null }) {
 
   // When an upload into this page finishes, show the new file.
   const finished = useUploads().filter((u) => u.status === "done" && !u.archive && u.folderId === folderId).length;
+  // Only when the NUMBER of finished uploads changes (not on every screen update).
   const reloadFiles = files.reload;
   const reloadFolders = folders.reload;
+  const seenFinished = useRef(0);
   useEffect(() => {
-    if (finished > 0) {
+    if (finished !== seenFinished.current) {
+      seenFinished.current = finished;
       reloadFiles();
       reloadFolders();
     }

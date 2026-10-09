@@ -44,12 +44,15 @@ export function usePaged<T>(path: string | null) {
     void load(null, true);
   }, [path, tick, load]);
 
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  const more = useCallback(() => void load(next, false), [load, next]);
+
   return {
     items,
     loading,
     error,
     hasMore: next !== null,
-    more: () => void load(next, false),
-    reload: () => setTick((t) => t + 1),
+    more,
+    reload,
   };
 }
