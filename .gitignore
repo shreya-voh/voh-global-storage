@@ -14,3 +14,6 @@ infrastructure/aws/config.env
 AGENTS.md
 !.env.production.example
 !deploy/.env.production.example
+
+# TypeScript cache files
+*.tsbuildinfo
