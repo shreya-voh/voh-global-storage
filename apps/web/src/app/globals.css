@@ -1,27 +1,30 @@
 @import "tailwindcss";
 
+/* Teal theme: calm and clean, suits a healthcare company. */
 :root {
-  --bg: #f6f7f9;
+  --bg: #f2f6f7;
   --card: #ffffff;
-  --ink: #16202e;
-  --muted: #637083;
-  --line: #e2e6ec;
-  --brand: #1f4fd8;
+  --ink: #0e1f27;
+  --muted: #587079;
+  --line: #dbe5e8;
+  --brand: #0f766e;
   --brand-ink: #ffffff;
-  --ok: #17803d;
+  --brand-deep: #0b3b44;
+  --ok: #15803d;
   --warn: #b45309;
-  --bad: #b42318;
+  --bad: #b91c1c;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f141b;
-    --card: #171e28;
-    --ink: #e8edf4;
-    --muted: #93a0b2;
-    --line: #2a3442;
-    --brand: #5b8cff;
-    --brand-ink: #0b1220;
+    --bg: #0a1316;
+    --card: #111d21;
+    --ink: #e5f1f3;
+    --muted: #8ba3aa;
+    --line: #213338;
+    --brand: #2dd4bf;
+    --brand-ink: #04292a;
+    --brand-deep: #0b3b44;
     --ok: #4ade80;
     --warn: #fbbf24;
     --bad: #f87171;
@@ -36,6 +39,7 @@
   --color-line: var(--line);
   --color-brand: var(--brand);
   --color-brand-ink: var(--brand-ink);
+  --color-brand-deep: var(--brand-deep);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
@@ -54,4 +58,27 @@ body {
 
 a {
   color: inherit;
+}
+
+/* Sign-in page background: soft moving glow, switched off for people who prefer less motion. */
+.login-hero {
+  background:
+    radial-gradient(60rem 40rem at 10% -10%, color-mix(in srgb, var(--brand) 55%, transparent), transparent 60%),
+    radial-gradient(50rem 36rem at 110% 110%, color-mix(in srgb, #38bdf8 40%, transparent), transparent 60%),
+    linear-gradient(160deg, #06242b 0%, #0b3b44 55%, #0f5a5c 100%);
+}
+
+@keyframes floaty {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+
+.floaty {
+  animation: floaty 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floaty {
+    animation: none;
+  }
 }

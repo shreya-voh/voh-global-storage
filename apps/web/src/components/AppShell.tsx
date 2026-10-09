@@ -7,6 +7,7 @@ import { signOut, useSession } from "next-auth/react";
 import { useState } from "react";
 import { formatBytes } from "@/lib/format";
 import { useUploads } from "@/lib/upload/manager";
+import { Logo } from "./Logo";
 import { Button } from "./ui";
 import { UploadQueue } from "./UploadQueue";
 
@@ -31,7 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen md:flex">
       <aside className={clsx("border-b bg-card md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:border-b-0 md:border-r", open ? "block" : "hidden md:block")}>
-        <div className="p-4 text-lg font-semibold">VOH Global Storage</div>
+        <div className="flex items-center gap-3 p-4 text-lg font-semibold"><Logo size={32} />VOH Global Storage</div>
         <nav className="flex flex-col gap-1 px-2">
           {NAV.map((n) => {
             const active = n.href === "/" ? path === "/" || path.startsWith("/folder") || path.startsWith("/files") : path.startsWith(n.href);
