@@ -102,6 +102,9 @@ export const authOptions: NextAuthOptions = {
     },
 
     async jwt({ token, user }) {
+      // Microsoft's provider downloads the profile photo as a big base64 text. We never show it, and in the
+      // login cookie it can grow so large that nginx refuses the response ("upstream sent too big header").
+      delete token.picture;
       const gs = (user as GsUser | undefined)?.gs;
       if (gs) {
         token.apiToken = gs.token;
