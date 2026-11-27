@@ -49,6 +49,17 @@ export interface FileRow {
 
 export interface Me {
   user: { id: string; name: string; email: string };
+  /** The founder may delete any file or folder. Not a role (see FOUNDER_EMAILS on the API). */
+  isFounder: boolean;
+}
+
+/** What deleting a folder would remove (GET /folders/:id/delete-check). */
+export interface FolderDeleteCheck {
+  folderCount: number;
+  fileCount: number;
+  othersCount: number;
+  canDelete: boolean;
+  reason: string | null;
 }
 
 export interface Estimate {

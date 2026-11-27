@@ -1,11 +1,11 @@
 import { Router } from "express";
-import { FileListQuery, FileUpdate } from "@gs/contracts";
+import { FileDeleteMany, FileListQuery, FileUpdate } from "@gs/contracts";
 import { Prisma, type PrismaClient } from "@gs/database";
 import type { AppDeps } from "../deps";
 import { ConflictError, ForbiddenError, NotFoundError } from "../lib/errors";
 import { assertFolder, nameTaken, pathsFor } from "../lib/folders";
 import { asyncHandler, currentUser, ok, parse } from "../lib/http";
-import { assertCanDeleteOrRestore } from "../services/access";
+import { assertCanDeleteOrRestore, isFounder } from "../services/access";
 import { writeActivity } from "../services/audit";
 
 /**
@@ -50,6 +50,7 @@ export function filesRouter({ prisma, env }: AppDeps): Router {
   const r = Router();
 
   const one = async (row: FileRow) => (await serializeFiles(prisma, [row]))[0]!;
+  const founderOf = (email: string) => isFounder(email, env.FOUNDER_EMAILS);
 
   /** Browse and search. Everyone sees all ACTIVE files. Unfinished or deleted files are shown only to their uploader. */
   r.get(
@@ -87,7 +88,7 @@ export function filesRouter({ prisma, env }: AppDeps): Router {
     "/files/:id",
     asyncHandler(async (req, res) => {
       const me = currentUser(req);
-      ok(res, await one(await findVisible(String(req.params.id), me.id)));
+      ok(res, await one(await findVisible(String(req.params.id), me.id, founderOf(me.email))));
     })
   );
 
@@ -133,15 +134,47 @@ export function filesRouter({ prisma, env }: AppDeps): Router {
   );
 
   /**
-   * Soft delete: the DATABASE changes, the S3 object is not touched. Only the uploader may do it.
+   * Delete many files at once (the checkboxes in a folder). Same rules as deleting one file.
+   * All or nothing: if even one file may not be deleted by this person, nothing is deleted.
+   * Files that are already deleted are skipped.
+   */
+  r.post(
+    "/files/delete-many",
+    asyncHandler(async (req, res) => {
+      const me = currentUser(req);
+      const founder = founderOf(me.email);
+      const { ids } = parse(FileDeleteMany, req.body);
+      const unique = [...new Set(ids)];
+      const rows = await prisma.file.findMany({ where: { id: { in: unique } }, select: fileSelect });
+      const visible = rows.filter((f) => f.status !== "PURGED" && (f.status === "ACTIVE" || founder || f.uploadedById === me.id));
+      if (visible.length !== unique.length) throw new NotFoundError("File");
+      for (const f of visible) assertCanDeleteOrRestore(me.id, f, founder);
+
+      const toDelete = visible.filter((f) => f.status !== "DELETED");
+      if (toDelete.length > 0) {
+        await prisma.file.updateMany({
+          where: { id: { in: toDelete.map((f) => f.id) }, status: { not: "DELETED" } },
+          data: { status: "DELETED", deletedAt: new Date(), deletedById: me.id },
+        });
+      }
+      for (const f of toDelete) {
+        await writeActivity(prisma, req, { action: "FILE_DELETED", entityType: "file", entityId: f.id, details: { bulk: true } });
+      }
+      ok(res, { deleted: toDelete.length, skipped: visible.length - toDelete.length });
+    })
+  );
+
+  /**
+   * Soft delete: the DATABASE changes, the S3 object is not touched. Only the uploader (or the founder) may do it.
    * (This lets the API role have no delete right on S3 at all.)
    */
   r.delete(
     "/files/:id",
     asyncHandler(async (req, res) => {
       const me = currentUser(req);
-      const file = await findVisible(String(req.params.id), me.id);
-      assertCanDeleteOrRestore(me.id, file);
+      const founder = founderOf(me.email);
+      const file = await findVisible(String(req.params.id), me.id, founder);
+      assertCanDeleteOrRestore(me.id, file, founder);
       if (file.status === "DELETED") throw new ConflictError("This file is already deleted");
       await prisma.file.update({ where: { id: file.id }, data: { status: "DELETED", deletedAt: new Date(), deletedById: me.id } });
       await writeActivity(prisma, req, {
@@ -160,7 +193,7 @@ export function filesRouter({ prisma, env }: AppDeps): Router {
       const me = currentUser(req);
       const file = await prisma.file.findUnique({ where: { id: String(req.params.id) }, select: fileSelect }).catch(() => null);
       if (!file || file.status === "PURGED") throw new NotFoundError("File");
-      assertCanDeleteOrRestore(me.id, file);
+      assertCanDeleteOrRestore(me.id, file, founderOf(me.email));
       if (file.status !== "DELETED") throw new ConflictError("This file is not deleted");
       const days = (Date.now() - (file.deletedAt?.getTime() ?? 0)) / 86_400_000;
       if (days > env.RETENTION_DAYS) {
@@ -182,11 +215,14 @@ export function filesRouter({ prisma, env }: AppDeps): Router {
     })
   );
 
-  /** A file is visible when it is ACTIVE, or when it is the caller's own (unfinished/failed/deleted). */
-  async function findVisible(id: string, userId: string): Promise<FileRow> {
+  /**
+   * A file is visible when it is ACTIVE, or when it is the caller's own (unfinished/failed/deleted).
+   * The founder also sees other people's deleted files, so they can restore what they deleted.
+   */
+  async function findVisible(id: string, userId: string, founder = false): Promise<FileRow> {
     const file = await prisma.file.findUnique({ where: { id }, select: fileSelect }).catch(() => null);
     if (!file || file.status === "PURGED") throw new NotFoundError("File");
-    if (file.status !== "ACTIVE" && file.uploadedById !== userId) throw new NotFoundError("File");
+    if (file.status !== "ACTIVE" && file.uploadedById !== userId && !founder) throw new NotFoundError("File");
     return file;
   }
 

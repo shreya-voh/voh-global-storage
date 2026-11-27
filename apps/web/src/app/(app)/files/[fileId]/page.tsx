@@ -9,7 +9,7 @@ import { NameDialog } from "@/components/NameDialog";
 import { Badge, Button, Card, ErrorBox, Field, Input, Notice, PageTitle, Select, Spinner } from "@/components/ui";
 import { errorText, gs } from "@/lib/api";
 import { KIND_LABEL, formatBytes, formatDate } from "@/lib/format";
-import type { FileRow } from "@/lib/types";
+import type { FileRow, Me } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 export default function FilePage({ params }: { params: Promise<{ fileId: string }> }) {
@@ -18,6 +18,9 @@ export default function FilePage({ params }: { params: Promise<{ fileId: string 
   const file = useApi<FileRow>(`/files/${fileId}`);
   const f = file.data;
   const mine = Boolean(f && (session?.user as { id?: string } | undefined)?.id === f.uploadedById);
+  // The uploader or the founder may delete and restore. Rename and move stay with the uploader.
+  const founder = useApi<Me>("/me").data?.isFounder ?? false;
+  const canDelete = mine || founder;
 
   const [download, setDownload] = useState(false);
   const [dialog, setDialog] = useState<"rename" | "move" | null>(null);
@@ -85,7 +88,7 @@ export default function FilePage({ params }: { params: Promise<{ fileId: string 
       {f.status === "DELETED" ? (
         <div className="mb-4">
           <Notice tone="warn">
-            This file was deleted {formatDate(f.deletedAt, true)}. {mine ? <button className="underline" onClick={restore}>Restore it</button> : "Only the person who uploaded it can restore it."}
+            This file was deleted {formatDate(f.deletedAt, true)}. {canDelete ? <button className="underline" onClick={restore}>Restore it</button> : "Only the person who uploaded it (or the founder) can restore it."}
           </Notice>
         </div>
       ) : null}
@@ -97,10 +100,10 @@ export default function FilePage({ params }: { params: Promise<{ fileId: string 
           <div><span className="text-muted">Uploaded:</span> {formatDate(f.uploadedAt, true)}</div>
           <div><span className="text-muted">Type:</span> {f.contentType}</div>
           <div><span className="text-muted">Storage:</span> Archive (Glacier Instant Retrieval)</div>
-          {mine && f.status === "ACTIVE" ? (
+          {canDelete && f.status === "ACTIVE" ? (
             <div className="flex gap-2 pt-3">
-              <Button onClick={() => setDialog("rename")}>Rename</Button>
-              <Button onClick={() => setDialog("move")}>Move</Button>
+              {mine ? <Button onClick={() => setDialog("rename")}>Rename</Button> : null}
+              {mine ? <Button onClick={() => setDialog("move")}>Move</Button> : null}
               <Button variant="danger" onClick={remove}>Delete</Button>
             </div>
           ) : null}

@@ -46,6 +46,12 @@ export const FolderListQuery = PageQuery.extend({
 });
 
 // ── Files (browse and search) ──
+/** Delete several files in one go (all or nothing). */
+export const FileDeleteMany = z.object({
+  ids: z.array(z.string().uuid()).min(1, "Select at least one file").max(500, "Select at most 500 files at a time"),
+});
+export type FileDeleteMany = z.infer<typeof FileDeleteMany>;
+
 export const FileListQuery = PageQuery.extend({
   q: z.string().trim().max(200).optional(),
   /** Files directly inside this folder. "root" = the top level. Missing = everywhere. */

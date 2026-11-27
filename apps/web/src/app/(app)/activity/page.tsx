@@ -10,6 +10,7 @@ const WORDS: Record<string, string> = {
   FILE_DELETED: "Deleted a file",
   FILE_RESTORED: "Restored a file",
   FILE_UPDATED: "Changed file details",
+  FOLDER_DELETED: "Deleted a folder (and everything inside it)",
   DOWNLOAD_URL_ISSUED: "Got a download link",
   CLIENT_CREATED: "Created a client",
   PROJECT_CREATED: "Created a project",

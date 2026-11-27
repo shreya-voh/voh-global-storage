@@ -29,6 +29,18 @@ export async function pathsFor(db: Db, ids: string[]): Promise<Map<string, Crumb
   return out;
 }
 
+/** The id of this folder plus the ids of every folder inside it, at any depth. */
+export async function folderTreeIds(db: Db, folderId: string): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
+    WITH RECURSIVE down AS (
+      SELECT id FROM folders WHERE id = ${folderId}::uuid
+      UNION ALL
+      SELECT f.id FROM folders f JOIN down ON f.parent_id = down.id
+    )
+    SELECT id FROM down`);
+  return rows.map((r) => r.id);
+}
+
 /** "Events / 2026 / Annual Meet" for a path; "" for the top level. */
 export function pathText(crumbs: Crumb[] | undefined): string {
   return (crumbs ?? []).map((c) => c.name).join(" / ");

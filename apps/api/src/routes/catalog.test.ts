@@ -100,24 +100,77 @@ describe("folders", () => {
     expect((await request(app).patch(`/api/v1/folders/${c.id}`).set(me.auth).send({ parentId: a.id })).status).toBe(409);
   });
 
-  db("only an empty folder can be deleted", async () => {
+  db("a full folder is deleted with everything inside; its files are soft deleted and restorable at the top level", async () => {
     const me = await signIn(app);
     const a = await seedFolder(me.userId, "A");
     const inner = await seedFolder(me.userId, "Inner", a.id);
-    expect((await request(app).delete(`/api/v1/folders/${a.id}`).set(me.auth)).status).toBe(409); // has a sub-folder
-    const file = await seedFile(inner.id, me.userId);
-    expect((await request(app).delete(`/api/v1/folders/${inner.id}`).set(me.auth)).status).toBe(409); // has a file
-    await prisma.file.update({ where: { id: file.id }, data: { status: "FAILED" } }); // leftovers do not block
-    expect((await request(app).delete(`/api/v1/folders/${inner.id}`).set(me.auth)).status).toBe(200);
+    const deep = await seedFolder(me.userId, "Deep", inner.id);
+    const f1 = await seedFile(a.id, me.userId, { fileName: "one.mp4" });
+    await seedFile(deep.id, me.userId, { fileName: "two.mp4" });
+    await seedFile(inner.id, me.userId, { fileName: "old.mp4", status: "DELETED", deletedAt: new Date() });
+
+    const check = await request(app).get(`/api/v1/folders/${a.id}/delete-check`).set(me.auth);
+    expect(check.status).toBe(200);
+    expect(check.body.data).toMatchObject({ folderCount: 2, fileCount: 2, othersCount: 0, canDelete: true, reason: null });
+
+    const del = await request(app).delete(`/api/v1/folders/${a.id}`).set(me.auth);
+    expect(del.status).toBe(200);
+    expect(del.body.data).toMatchObject({ folders: 2, files: 2 });
+    expect(await prisma.folder.count()).toBe(0);
+    const files = await prisma.file.findMany();
+    expect(files.every((f) => f.status === "DELETED" && f.folderId === null)).toBe(true);
+    expect(await prisma.activityLog.count({ where: { action: "FOLDER_DELETED" } })).toBe(1);
+
+    const restored = await request(app).post(`/api/v1/files/${f1.id}/restore`).set(me.auth).send({});
+    expect(restored.status).toBe(200);
+    expect(restored.body.data).toMatchObject({ status: "ACTIVE", folderId: null });
+  });
+
+  db("an empty folder is still deleted as before", async () => {
+    const me = await signIn(app);
+    const a = await seedFolder(me.userId, "A");
+    expect((await request(app).get(`/api/v1/folders/${a.id}/delete-check`).set(me.auth)).body.data).toMatchObject({ folderCount: 0, fileCount: 0 });
     expect((await request(app).delete(`/api/v1/folders/${a.id}`).set(me.auth)).status).toBe(200);
     expect(await prisma.folder.count()).toBe(0);
   });
 
-  db("a deleted (restorable) file keeps its folder from being deleted", async () => {
+  db("the creator cannot delete a folder that holds other people's files or folders", async () => {
+    const me = await signIn(app);
+    const other = await signIn(app);
+    const a = await seedFolder(me.userId, "A");
+    await seedFile(a.id, other.userId);
+    const check = await request(app).get(`/api/v1/folders/${a.id}/delete-check`).set(me.auth);
+    expect(check.body.data).toMatchObject({ canDelete: false, othersCount: 1 });
+    expect(check.body.data.reason).toMatch(/other people/);
+    expect((await request(app).delete(`/api/v1/folders/${a.id}`).set(me.auth)).status).toBe(403);
+    expect(await prisma.folder.count()).toBe(1);
+  });
+
+  db("never while a file inside is still uploading", async () => {
     const me = await signIn(app);
     const a = await seedFolder(me.userId, "A");
-    await seedFile(a.id, me.userId, { status: "DELETED", deletedAt: new Date() });
+    await seedFile(a.id, me.userId, { status: "UPLOADING" });
     expect((await request(app).delete(`/api/v1/folders/${a.id}`).set(me.auth)).status).toBe(409);
+  });
+
+  db("the founder can delete any folder, even one full of other people's files", async () => {
+    const left = await signIn(app); // an employee who has left the company
+    const founder = await signIn(app, { email: "Nishchal@vohnetwork.com" });
+    const a = await seedFolder(left.userId, "Old team");
+    const inner = await seedFolder(left.userId, "Inner", a.id);
+    const file = await seedFile(inner.id, left.userId);
+
+    expect((await request(app).get("/api/v1/me").set(founder.auth)).body.data.isFounder).toBe(true);
+    expect((await request(app).get("/api/v1/me").set(left.auth)).body.data.isFounder).toBe(false);
+
+    const check = await request(app).get(`/api/v1/folders/${a.id}/delete-check`).set(founder.auth);
+    expect(check.body.data).toMatchObject({ canDelete: true, othersCount: 3, fileCount: 1, folderCount: 1 });
+    expect((await request(app).delete(`/api/v1/folders/${a.id}`).set(founder.auth)).status).toBe(200);
+    expect(await prisma.folder.count()).toBe(0);
+    expect((await prisma.file.findUniqueOrThrow({ where: { id: file.id } })).status).toBe("DELETED");
+    // The founder can open and restore the file they deleted.
+    expect((await request(app).get(`/api/v1/files/${file.id}`).set(founder.auth)).status).toBe(200);
+    expect((await request(app).post(`/api/v1/files/${file.id}/restore`).set(founder.auth).send({})).status).toBe(200);
   });
 
   db("404 for an unknown folder", async () => {
@@ -297,6 +350,55 @@ describe("files: delete and restore (ownership rule, database only)", () => {
     expect(mineA.body.data.items.map((x: { action: string }) => x.action)).toEqual(expect.arrayContaining(["FILE_DELETED", "FILE_RESTORED"]));
     const mineB = await request(app).get("/api/v1/me/activity").set(b.auth);
     expect(mineB.body.data.items.map((x: { action: string }) => x.action)).not.toContain("FILE_DELETED");
+  });
+
+  db("the founder can delete and restore any file", async () => {
+    const left = await signIn(app);
+    const founder = await signIn(app, { email: "nishchal@vohnetwork.com" });
+    const file = await seedFile(null, left.userId);
+    expect((await request(app).delete(`/api/v1/files/${file.id}`).set(founder.auth)).status).toBe(200);
+    expect((await request(app).post(`/api/v1/files/${file.id}/restore`).set(founder.auth).send({})).status).toBe(200);
+  });
+});
+
+describe("files: delete many at once (checkboxes)", () => {
+  db("deletes all selected own files and skips ones already deleted", async () => {
+    const me = await signIn(app);
+    const a = await seedFile(null, me.userId, { fileName: "a.mp4" });
+    const b = await seedFile(null, me.userId, { fileName: "b.mp4" });
+    const gone = await seedFile(null, me.userId, { fileName: "c.mp4", status: "DELETED", deletedAt: new Date() });
+    const res = await request(app).post("/api/v1/files/delete-many").set(me.auth).send({ ids: [a.id, b.id, gone.id, a.id] });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ deleted: 2, skipped: 1 });
+    expect(await prisma.file.count({ where: { status: "DELETED" } })).toBe(3);
+    expect(await prisma.activityLog.count({ where: { action: "FILE_DELETED" } })).toBe(2);
+  });
+
+  db("all or nothing: one file of someone else blocks the whole request", async () => {
+    const me = await signIn(app);
+    const other = await signIn(app);
+    const mine = await seedFile(null, me.userId, { fileName: "mine.mp4" });
+    const theirs = await seedFile(null, other.userId, { fileName: "theirs.mp4" });
+    const res = await request(app).post("/api/v1/files/delete-many").set(me.auth).send({ ids: [mine.id, theirs.id] });
+    expect(res.status).toBe(403);
+    expect(await prisma.file.count({ where: { status: "DELETED" } })).toBe(0);
+  });
+
+  db("the founder can delete many files of other people", async () => {
+    const other = await signIn(app);
+    const founder = await signIn(app, { email: "nishchal@vohnetwork.com" });
+    const x = await seedFile(null, other.userId, { fileName: "x.mp4" });
+    const y = await seedFile(null, other.userId, { fileName: "y.mp4" });
+    const res = await request(app).post("/api/v1/files/delete-many").set(founder.auth).send({ ids: [x.id, y.id] });
+    expect(res.status).toBe(200);
+    expect(res.body.data.deleted).toBe(2);
+  });
+
+  db("refuses an empty list and unknown ids", async () => {
+    const me = await signIn(app);
+    expect((await request(app).post("/api/v1/files/delete-many").set(me.auth).send({ ids: [] })).status).toBe(422);
+    const res = await request(app).post("/api/v1/files/delete-many").set(me.auth).send({ ids: ["00000000-0000-0000-0000-000000000000"] });
+    expect(res.status).toBe(404);
   });
 });
 

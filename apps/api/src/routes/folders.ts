@@ -3,8 +3,9 @@ import { FolderCreate, FolderListQuery, FolderUpdate } from "@gs/contracts";
 import { Prisma } from "@gs/database";
 import type { AppDeps } from "../deps";
 import { ConflictError, ForbiddenError, NotFoundError } from "../lib/errors";
-import { assertFolder, assertNotInside, breadcrumbs, findChild, nameTaken } from "../lib/folders";
+import { assertFolder, assertNotInside, breadcrumbs, findChild, folderTreeIds, nameTaken, pathText } from "../lib/folders";
 import { asyncHandler, currentUser, ok, parse } from "../lib/http";
+import { isFounder } from "../services/access";
 import { writeActivity } from "../services/audit";
 
 const folderSelect = {
@@ -16,15 +17,21 @@ const folderSelect = {
   createdBy: { select: { id: true, displayName: true } },
 } satisfies Prisma.FolderSelect;
 
-/** Files that still need their folder: everything except failed and purged leftovers. */
-const LIVE_FILE = { status: { notIn: ["FAILED", "PURGED"] as ("FAILED" | "PURGED")[] } };
+/** Files someone still uses: not deleted, not failed, not purged. */
+const IN_USE: Prisma.FileWhereInput = { status: { in: ["ACTIVE", "UPLOADING", "VERIFYING"] } };
 
 /**
  * Folders work like on a PC: any name, any depth, any number of files.
- * Everybody can see and create folders; only the person who created a folder can rename, move or delete it,
- * and only an empty folder can be deleted (so nothing is ever lost by deleting a folder).
+ * Everybody can see and create folders; only the person who created a folder can rename or move it.
+ *
+ * Deleting a folder deletes everything inside it (sub-folders and files), after a warning in the browser.
+ *  - Allowed for the person who created the folder, when everything inside was also added by them.
+ *  - Allowed for the founder (FOUNDER_EMAILS) for any folder, even with other people's files inside.
+ *  - Files inside are SOFT deleted (like deleting one file): they can be restored for RETENTION_DAYS
+ *    and come back at the top level ("All files"), because their folder no longer exists.
+ *  - Never while a file inside is still uploading, and never for folders used by an archive job.
  */
-export function foldersRouter({ prisma }: AppDeps): Router {
+export function foldersRouter({ prisma, env }: AppDeps): Router {
   const r = Router();
 
   async function loadOwned(id: string, userId: string) {
@@ -118,25 +125,86 @@ export function foldersRouter({ prisma }: AppDeps): Router {
     })
   );
 
+  /**
+   * What deleting this folder would remove, and whether this person may do it.
+   * The browser shows these numbers in the warning before it asks for the real delete.
+   */
+  async function deletePlan(folderId: string, me: { id: string; email: string }) {
+    const folder = await prisma.folder.findUnique({ where: { id: folderId }, select: folderSelect }).catch(() => null);
+    if (!folder) throw new NotFoundError("Folder");
+    const founder = isFounder(me.email, env.FOUNDER_EMAILS);
+    const ids = await folderTreeIds(prisma, folder.id);
+    const inTree = { folderId: { in: ids } };
+    const [fileCount, uploading, archives, othersFolders, othersFiles] = await Promise.all([
+      prisma.file.count({ where: { ...inTree, status: "ACTIVE" } }),
+      prisma.file.count({ where: { ...inTree, status: { in: ["UPLOADING", "VERIFYING"] } } }),
+      prisma.archiveJob.count({ where: inTree }),
+      prisma.folder.count({ where: { id: { in: ids }, createdById: { not: me.id } } }),
+      prisma.file.count({ where: { ...inTree, ...IN_USE, uploadedById: { not: me.id } } }),
+    ]);
+
+    // The first reason that applies; null = may delete.
+    let problem: { code: 403 | 409; message: string } | null = null;
+    if (!founder && folder.createdById !== me.id) {
+      problem = { code: 403, message: "Only the person who created this folder (or the founder) can delete it" };
+    } else if (archives > 0) {
+      problem = { code: 409, message: "This folder (or a folder inside it) belongs to an archive job and cannot be deleted" };
+    } else if (uploading > 0) {
+      problem = { code: 409, message: `${uploading} file${uploading > 1 ? "s are" : " is"} still uploading in this folder. Wait until the upload finishes, then try again` };
+    } else if (!founder && othersFolders + othersFiles > 0) {
+      problem = {
+        code: 403,
+        message: "This folder has files or folders added by other people. Only they or the founder can delete them. Move or delete your own items instead",
+      };
+    }
+
+    return {
+      folder,
+      ids,
+      summary: {
+        folderCount: ids.length - 1,
+        fileCount,
+        othersCount: othersFolders + othersFiles,
+        canDelete: problem === null,
+        reason: problem?.message ?? null,
+      },
+      problem,
+    };
+  }
+
+  r.get(
+    "/folders/:id/delete-check",
+    asyncHandler(async (req, res) => {
+      const { summary } = await deletePlan(String(req.params.id), currentUser(req));
+      ok(res, summary);
+    })
+  );
+
   r.delete(
     "/folders/:id",
     asyncHandler(async (req, res) => {
       const me = currentUser(req);
-      const folder = await loadOwned(String(req.params.id), me.id);
-      const [children, files, archives] = await Promise.all([
-        prisma.folder.count({ where: { parentId: folder.id } }),
-        prisma.file.count({ where: { folderId: folder.id, ...LIVE_FILE } }),
-        prisma.archiveJob.count({ where: { folderId: folder.id } }),
-      ]);
-      if (children > 0 || files > 0) throw new ConflictError("Only an empty folder can be deleted. Move or delete what is inside first");
-      if (archives > 0) throw new ConflictError("This folder belongs to an archive job and cannot be deleted");
+      const { folder, ids, summary, problem } = await deletePlan(String(req.params.id), me);
+      if (problem) throw problem.code === 403 ? new ForbiddenError(problem.message) : new ConflictError(problem.message);
+
+      const path = pathText(await breadcrumbs(prisma, folder.id));
       await prisma.$transaction([
-        // Leftovers of failed uploads must not block the delete.
-        prisma.file.updateMany({ where: { folderId: folder.id }, data: { folderId: null } }),
-        prisma.folder.delete({ where: { id: folder.id } }),
+        // Soft delete every file inside (restorable like a single deleted file).
+        prisma.file.updateMany({
+          where: { folderId: { in: ids }, status: "ACTIVE" },
+          data: { status: "DELETED", deletedAt: new Date(), deletedById: me.id },
+        }),
+        // Files keep no link to the removed folders; a restored file comes back at the top level.
+        prisma.file.updateMany({ where: { folderId: { in: ids } }, data: { folderId: null } }),
+        prisma.folder.deleteMany({ where: { id: { in: ids } } }),
       ]);
-      await writeActivity(prisma, req, { action: "FOLDER_DELETED", entityType: "folder", entityId: folder.id });
-      ok(res, { status: "DELETED" });
+      await writeActivity(prisma, req, {
+        action: "FOLDER_DELETED",
+        entityType: "folder",
+        entityId: folder.id,
+        details: { path, folders: summary.folderCount, files: summary.fileCount, othersItems: summary.othersCount },
+      });
+      ok(res, { status: "DELETED", folders: summary.folderCount, files: summary.fileCount });
     })
   );
 

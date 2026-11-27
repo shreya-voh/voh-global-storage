@@ -1,13 +1,15 @@
 import { Router } from "express";
 import type { AppDeps } from "../deps";
 import { asyncHandler, currentUser, ok } from "../lib/http";
+import { isFounder } from "../services/access";
 
-export function meRouter({ prisma }: AppDeps): Router {
+export function meRouter({ prisma, env }: AppDeps): Router {
   const r = Router();
 
   r.get("/me", (req, res) => {
     const u = currentUser(req);
-    ok(res, { user: { id: u.id, name: u.displayName, email: u.email } });
+    // isFounder: may delete any file or folder (see services/access.ts). Not a role.
+    ok(res, { user: { id: u.id, name: u.displayName, email: u.email }, isFounder: isFounder(u.email, env.FOUNDER_EMAILS) });
   });
 
   /** My own audit entries. Cursor = the id of the last row I received. */

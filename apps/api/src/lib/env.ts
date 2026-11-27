@@ -25,6 +25,14 @@ const schema = z.object({
     .default("vohnetwork.com")
     .transform((s) => list(s).map((d) => d.toLowerCase())),
   CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3005").transform(list),
+  /**
+   * The company founder(s). Not a role: these people may also delete (and restore) ANY file or folder,
+   * so nothing stays stuck when the person who added it has left the company. Comma-separated.
+   */
+  FOUNDER_EMAILS: z
+    .string()
+    .default("nishchal@vohnetwork.com")
+    .transform((s) => list(s).map((e) => e.toLowerCase())),
   /** How long a soft-deleted file can be restored. */
   RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
   AWS_REGION: z.string().default("ap-south-1"),

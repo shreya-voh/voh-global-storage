@@ -6,7 +6,7 @@ import { useSession } from "next-auth/react";
 import { useEffect, useRef, useState } from "react";
 import { errorText, gs } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
-import type { FileRow, Folder, FolderDetail } from "@/lib/types";
+import type { FileRow, Folder, FolderDeleteCheck, FolderDetail, Me } from "@/lib/types";
 import { fromDrop, fromInput, type Picked } from "@/lib/upload/collect";
 import { uploads, useUploads } from "@/lib/upload/manager";
 import { useApi } from "@/lib/useApi";
@@ -30,6 +30,10 @@ export function FolderView({ folderId }: { folderId: string | null }) {
   const router = useRouter();
   const { data: session } = useSession();
   const meId = (session?.user as { id?: string } | undefined)?.id;
+  // The founder may delete anything (the API checks this again; this only decides which buttons to show).
+  const founder = useApi<Me>("/me").data?.isFounder ?? false;
+  const canDeleteFile = (f: FileRow) => founder || f.uploadedById === meId;
+  const canDeleteFolder = (f: Folder) => founder || f.createdById === meId;
 
   const detail = useApi<FolderDetail>(folderId ? `/folders/${folderId}` : null);
   const [sort, setSort] = useState("name");
@@ -76,6 +80,22 @@ export function FolderView({ folderId }: { folderId: string | null }) {
     files.reload();
   };
 
+  // Files ticked with the checkboxes (only files this person may delete can be ticked).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectable = files.items.filter((f) => canDeleteFile(f));
+  const picked = selectable.filter((f) => selected.has(f.id));
+  const allPicked = selectable.length > 0 && picked.length === selectable.length;
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = () => setSelected(allPicked ? new Set() : new Set(selectable.map((f) => f.id)));
+  // A new folder or sort order starts with nothing ticked.
+  useEffect(() => setSelected(new Set()), [folderId, sort]);
+
   const deleteFile = (f: FileRow) =>
     confirm(`Delete "${f.fileName}"?\n\nIt is hidden from everyone. You can bring it back for a limited time.`) &&
     fail(async () => {
@@ -83,11 +103,39 @@ export function FolderView({ folderId }: { folderId: string | null }) {
       refresh();
     });
 
+  const deleteSelected = () => {
+    const n = picked.length;
+    if (n === 0) return;
+    if (!confirm(`Delete ${n} selected file${n > 1 ? "s" : ""}?\n\nThey are hidden from everyone. They can be brought back for a limited time.`)) return;
+    void fail(async () => {
+      const r = await gs<{ deleted: number }>("/files/delete-many", { method: "POST", body: { ids: picked.map((f) => f.id) } });
+      setSelected(new Set());
+      refresh();
+      setMsg({ tone: "ok", text: `${r.deleted} file${r.deleted === 1 ? "" : "s"} deleted.` });
+    });
+  };
+
+  // Ask the server what is inside first, so the warning shows the real numbers.
   const deleteFolder = (f: Folder) =>
-    confirm(`Delete the empty folder "${f.name}"?`) &&
     fail(async () => {
+      const check = await gs<FolderDeleteCheck>(`/folders/${f.id}/delete-check`);
+      if (!check.canDelete) {
+        setMsg({ tone: "bad", text: check.reason ?? "This folder cannot be deleted." });
+        return;
+      }
+      const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      const empty = check.fileCount === 0 && check.folderCount === 0;
+      const text = empty
+        ? `Delete the empty folder "${f.name}"?`
+        : `Are you sure you want to delete the folder "${f.name}"?\n\n` +
+          `It has ${plural(check.fileCount, "file")} and ${plural(check.folderCount, "sub-folder")} inside. ` +
+          `Everything inside will be deleted too.` +
+          (check.othersCount > 0 ? `\n\n${plural(check.othersCount, "item")} inside ${check.othersCount === 1 ? "was" : "were"} added by other people.` : "") +
+          `\n\nDeleted files can be brought back for a limited time, but they come back under "All files", not in this folder.`;
+      if (!confirm(text)) return;
       await gs(`/folders/${f.id}`, { method: "DELETE" });
       refresh();
+      setMsg({ tone: "ok", text: `Folder "${f.name}" deleted.` });
     });
 
   const title = detail.data?.name ?? "All files";
@@ -164,10 +212,23 @@ export function FolderView({ folderId }: { folderId: string | null }) {
           {folderId ? <> <Link href={parentHref} className="text-brand underline">Go up</Link></> : null}
         </Empty>
       ) : (
+        <>
+        {picked.length > 0 ? (
+          <div className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3 py-2 text-sm">
+            <span className="font-medium">{picked.length} file{picked.length > 1 ? "s" : ""} selected</span>
+            <Button variant="danger" onClick={deleteSelected}>Delete selected</Button>
+            <button className="text-brand hover:underline" onClick={() => setSelected(new Set())}>Clear selection</button>
+          </div>
+        ) : null}
         <div className="overflow-x-auto rounded-xl border bg-card">
           <table className="w-full text-left text-sm">
             <thead className="border-b text-xs uppercase text-muted">
               <tr>
+                <th className="w-8 px-3 py-2">
+                  {selectable.length > 0 ? (
+                    <input type="checkbox" aria-label="Select all files" checked={allPicked} onChange={toggleAll} />
+                  ) : null}
+                </th>
                 <th className="px-3 py-2">Name</th>
                 <th className="px-3 py-2 text-right">Size / items</th>
                 <th className="px-3 py-2">Added</th>
@@ -178,6 +239,7 @@ export function FolderView({ folderId }: { folderId: string | null }) {
             <tbody>
               {folders.items.map((f) => (
                 <tr key={f.id} className="border-b last:border-0 hover:bg-line/30">
+                  <td className="px-3 py-2" />
                   <td className="px-3 py-2">
                     <Link href={`/folder/${f.id}`} className="font-medium hover:underline"><span aria-hidden>📁 </span>{f.name}</Link>
                   </td>
@@ -185,10 +247,14 @@ export function FolderView({ folderId }: { folderId: string | null }) {
                   <td className="px-3 py-2">{formatDate(f.createdAt)}</td>
                   <td className="px-3 py-2">{f.createdBy.displayName}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    {f.createdById === meId ? (
+                    {canDeleteFolder(f) ? (
                       <span className="space-x-2">
-                        <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "renameFolder", folder: f })}>Rename</button>
-                        <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "moveFolder", folder: f })}>Move</button>
+                        {f.createdById === meId ? (
+                          <>
+                            <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "renameFolder", folder: f })}>Rename</button>
+                            <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "moveFolder", folder: f })}>Move</button>
+                          </>
+                        ) : null}
                         <button className="text-bad hover:underline" onClick={() => deleteFolder(f)}>Delete</button>
                       </span>
                     ) : null}
@@ -197,6 +263,11 @@ export function FolderView({ folderId }: { folderId: string | null }) {
               ))}
               {files.items.map((f) => (
                 <tr key={f.id} className="border-b last:border-0 hover:bg-line/30">
+                  <td className="px-3 py-2">
+                    {canDeleteFile(f) ? (
+                      <input type="checkbox" aria-label={`Select ${f.fileName}`} checked={selected.has(f.id)} onChange={() => toggle(f.id)} />
+                    ) : null}
+                  </td>
                   <td className="max-w-md px-3 py-2">
                     <Link href={`/files/${f.id}`} className="font-medium text-brand hover:underline break-words">{f.fileName}</Link>
                   </td>
@@ -204,10 +275,14 @@ export function FolderView({ folderId }: { folderId: string | null }) {
                   <td className="px-3 py-2">{formatDate(f.uploadedAt)}</td>
                   <td className="px-3 py-2">{f.uploadedBy.displayName}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    {f.uploadedById === meId ? (
+                    {canDeleteFile(f) ? (
                       <span className="space-x-2">
-                        <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "renameFile", file: f })}>Rename</button>
-                        <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "moveFile", file: f })}>Move</button>
+                        {f.uploadedById === meId ? (
+                          <>
+                            <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "renameFile", file: f })}>Rename</button>
+                            <button className="text-brand hover:underline" onClick={() => setDialog({ kind: "moveFile", file: f })}>Move</button>
+                          </>
+                        ) : null}
                         <button className="text-bad hover:underline" onClick={() => deleteFile(f)}>Delete</button>
                       </span>
                     ) : null}
@@ -217,6 +292,7 @@ export function FolderView({ folderId }: { folderId: string | null }) {
             </tbody>
           </table>
         </div>
+        </>
       )}
       <Pager hasMore={folders.hasMore} loading={folders.loading} onMore={folders.more} />
       <Pager hasMore={files.hasMore} loading={files.loading} onMore={files.more} />
